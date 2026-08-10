@@ -203,7 +203,7 @@ void StartCommunicationTask(void *argument)
                                 currentDevice->deviceId,
                                 currentDevice->deviceKey))
   {
-    Debug("SecureCommunication init failed\r\n");
+    Debug("SecureCommunication init failed: boot-counter Flash storage (sector 7, 0x08060000)\r\n");
     for (;;)
     {
       osDelay(1000u);
