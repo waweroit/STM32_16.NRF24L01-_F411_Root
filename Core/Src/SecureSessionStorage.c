@@ -10,6 +10,45 @@
 static bool ProgramCounter(uint32_t address, uint32_t counter);
 static bool EraseStorageSector(void);
 
+bool SecureSessionStorage_NextCarRequestId(uint32_t *requestId)
+{
+    /* ID + complement, programmed in that order. A torn reservation never
+     * reaches the radio. Sector is deliberately never erased automatically:
+     * losing the high-water mark would allow an earlier ID to be reused. */
+    const uint32_t first = 0x08040000u, end = 0x08060000u;
+    uint32_t last = 0u, freeAddress = end;
+    bool anyNonblank = false, haveValid = false;
+    if (requestId == NULL) return false;
+    for (uint32_t addr = first; addr < end; addr += 8u)
+    {
+        uint32_t id = *(const volatile uint32_t *)addr;
+        uint32_t check = *(const volatile uint32_t *)(addr + 4u);
+        if (id == UINT32_MAX && check == UINT32_MAX)
+        {
+            if (freeAddress == end) freeAddress = addr;
+        }
+        else
+        {
+            anyNonblank = true;
+            /* Never append in a hole before a later occupied/torn record. */
+            freeAddress = end;
+            if (id != 0u && id != UINT32_MAX && check == ~id)
+            {
+                if (haveValid && id <= last) return false;
+                last = id;
+                haveValid = true;
+            }
+        }
+    }
+    if ((anyNonblank && !haveValid) || freeAddress == end || last >= UINT32_MAX-1u) return false;
+    uint32_t next = last + 1u;
+    if (!ProgramCounter(freeAddress, next) || !ProgramCounter(freeAddress + 4u, ~next)) return false;
+    if (*(const volatile uint32_t *)freeAddress != next ||
+        *(const volatile uint32_t *)(freeAddress + 4u) != ~next) return false;
+    *requestId = next;
+    return true;
+}
+
 bool SecureSessionStorage_NextBootCounter(uint32_t *bootCounter)
 {
     uint32_t address;

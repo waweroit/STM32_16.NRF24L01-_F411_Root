@@ -13,7 +13,7 @@ Core/Src/Communication.o: ../Core/Src/Communication.c \
  ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os2.h \
  ../Core/Inc/CommunicationLink.h ../Core/Inc/SecureCommunication.h \
  ../Core/Inc/SecureTransport.h ../Core/Inc/SecureProtocol.h \
- ../Core/Inc/Crypto.h
+ ../Core/Inc/Crypto.h ../Core/Inc/CarProtocol.h ../Core/Inc/UsbDebug.h
 ../Core/Inc/Communication.h:
 ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os.h:
 ../Middlewares/Third_Party/FreeRTOS/Source/include/FreeRTOS.h:
@@ -31,3 +31,5 @@ Core/Src/Communication.o: ../Core/Src/Communication.c \
 ../Core/Inc/SecureTransport.h:
 ../Core/Inc/SecureProtocol.h:
 ../Core/Inc/Crypto.h:
+../Core/Inc/CarProtocol.h:
+../Core/Inc/UsbDebug.h:

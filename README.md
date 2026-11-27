@@ -1,313 +1,440 @@
-# STM32F411 Root — stan obecny i rozbudowa o CarStarter
+# STM32F411 Root — MeasurementUnit i CarStarter
 
-Dokument opisuje kod projektu `STM32_16.NRF24L01 _F411_Root` oraz plan jego
-rozbudowy. **Obsługa CarStartera po stronie Root jest na razie planowana.**
-Schematy poniżej rozdzielają działające elementy od przyszłych zmian.
+Root pracuje na STM32F411CEU6 z FreeRTOS / CMSIS-RTOS2. Odbiera raporty
+MeasurementUnit (0x02), obsługuje CarStarter (0x03) i udostępnia komendy przez
+USB CDC. CarStarter działa bez RTOS; format Secure i parametry radia są wspólne.
 
-Root pracuje na **STM32F411CEU6 z FreeRTOS / CMSIS-RTOS2**. CarStarter działa
-bez RTOS; urządzenia wymieniają wiadomości przez wspólny protokół radiowy.
+**Stan implementacji:** firmware Root zawiera routing, autoryzację obu urządzeń,
+cache samochodu, parser USB i śledzenie wyników poleceń. Kompilacja i testy
+logiki nie zastępują pomiarów na sprzęcie. Nie wykonano flashowania ani testu
+radiowego z dwoma fizycznymi urządzeniami.
 
-## 1. Obecna sieć
+## 1. Aktualny schemat sieci
 
 ```mermaid
 flowchart LR
-    M["MeasurementUnit · ID 0x02\nPomiary światła, temperatury,\nciśnienia i wilgotności"]
-    R["Root · ID 0x01\nOdbiór, weryfikacja i logowanie"]
-    P["Komputer\nTerminal USB CDC"]
-    C["CarStarter · ID 0x03\nIntegracja z Root do wykonania"]
-    M -->|"Szyfrowane raporty nRF24L01"| R
-    R -->|"Logi USB"| P
-    C -.->|"Planowana komunikacja"| R
+    M["MeasurementUnit · 0x02\nŚwiatło, temperatura, ciśnienie, wilgotność"]
+    R["Root · 0x01\nFreeRTOS + routing + Secure"]
+    P["Komputer / terminal USB CDC"]
+    C["CarStarter · 0x03\nPomiary i sterowanie samochodem"]
+    M -->|"Szyfrowane raporty"| R
+    C <-->|"READY, raporty, polecenia, wyniki"| R
+    P <-->|"Komendy i logi USB"| R
 ```
 
-| Urządzenie | Wpis w `communicationDevices` | ID | Adres nRF — kolejność tablicy | Obsługa w obecnym Root |
-|---|---:|---|---|---|
-| Root | 0 | `0x01` | `E7 E7 E7 E7 A1` | urządzenie lokalne |
-| MeasurementUnit | 1 | `0x02` | `E7 E7 E7 E7 B2` | autoryzowany peer i trasa |
-| CarStarter | 2 | `0x03` | `E7 E7 E7 E7 C3` | wpis istnieje; brak autoryzacji i trasy w aplikacji |
+| Urządzenie | Indeks tabeli | ID | Adres nRF — kolejność tablicy |
+|---|---:|---|---|
+| Root | 0 | `0x01` | `E7 E7 E7 E7 A1` |
+| MeasurementUnit | 1 | `0x02` | `E7 E7 E7 E7 B2` |
+| CarStarter | 2 | `0x03` | `E7 E7 E7 E7 C3` |
 
-Tabela adresów i kluczy jest w [CommunicationDevices.c](Core/Src/CommunicationDevices.c).
-Sam wpis w tabeli nie uruchamia obsługi urządzenia: aplikacja musi osobno
-autoryzować peer i zarejestrować trasę. Kluczy nie powielamy w dokumentacji.
+Adresy i klucze: [CommunicationDevices.c](Core/Src/CommunicationDevices.c).
+MeasurementUnit i CarStarter są osobno autoryzowane i mają osobne trasy.
+Kluczy nie powielamy w README.
 
-## 2. Gdzie znajduje się logika Root
+## 2. Gdzie znajduje się logika
 
-| Plik | Rola |
+| Plik | Zadanie |
 |---|---|
-| [main.c](Core/Src/main.c) | HAL, zegary, GPIO/SPI1, uruchomienie kernela RTOS |
-| [freertos.c](Core/Src/freertos.c) | zadania aplikacji, inicjalizacja komunikacji, odbiór i logowanie |
-| [Communication.c](Core/Src/Communication.c) | kolejki TX/RX, routing i obsługa wiadomości |
-| [SecureCommunication.c](Core/Src/SecureCommunication.c) | inicjalizacja sesji, autoryzacja peerów, interfejs SecureTransport |
-| [SecureTransport.c](Core/Src/SecureTransport.c) | dzielenie i składanie dłuższych wiadomości |
-| [SecureProtocol.c](Core/Src/SecureProtocol.c) | format ramki, uwierzytelnianie, szyfrowanie i anty-replay |
-| [NrfLink.c](Core/Src/NrfLink.c) / [nRF24L01.c](Core/Src/nRF24L01.c) | transmisja przez SPI i sterowanie radiem |
-| [UsbDebug.c](Core/Src/UsbDebug.c) | kolejka logów oraz wysyłanie przez USB CDC |
-| [SecureSessionStorage.c](Core/Src/SecureSessionStorage.c) | trwały licznik uruchomień we Flash STM32 |
+| [main.c](Core/Src/main.c) | inicjalizacja HAL, zegarów, GPIO/SPI, uruchomienie RTOS |
+| [freertos.c](Core/Src/freertos.c) | zadania, kolejka żądań USB, autoryzacja i trasy, dispatch wiadomości |
+| [RootCar.c](Core/Src/RootCar.c) / [RootCar.h](Core/Inc/RootCar.h) | parser USB, cache, tokeny, maszyna stanów komend samochodu |
+| [CarProtocol.h](Core/Inc/CarProtocol.h) | typy wiadomości samochodu i kodowanie big endian |
+| [Communication.c](Core/Src/Communication.c) | istniejące kolejki CMSIS TX/RX i routing |
+| [SecureCommunication.c](Core/Src/SecureCommunication.c) | inicjalizacja sesji i autoryzacja peerów |
+| [SecureTransport.c](Core/Src/SecureTransport.c) / [SecureProtocol.c](Core/Src/SecureProtocol.c) | fragmentacja, szyfrowanie, tagi, liczniki |
+| [NrfLink.c](Core/Src/NrfLink.c) / [nRF24L01.c](Core/Src/nRF24L01.c) | warstwa radia/SPI |
+| [UsbDebug.c](Core/Src/UsbDebug.c) | kolejka logów USB |
+| [SecureSessionStorage.c](Core/Src/SecureSessionStorage.c) | licznik uruchomień i trwałe identyfikatory START |
 
-`while (1)` w `main.c` jest pustą pętlą awaryjną po `osKernelStart()`.
-Normalna praca Root odbywa się w zadaniach z `freertos.c`.
-
-### Uruchomienie i zadania — aktualny schemat
+Pętla `while (1)` w `main.c` jest pętlą awaryjną po `osKernelStart()`.
+Normalna aplikacja pracuje w zadaniach `freertos.c`. Obsługa samochodu jest
+w jednym module RootCar, bez nowych zadań RTOS dla poszczególnych komend.
 
 ```mermaid
 flowchart TD
-    A["main.c: HAL_Init + SystemClock_Config"] --> B["GPIO + SPI1"]
-    B --> C["osKernelInitialize + MX_FREERTOS_Init"]
-    C --> D["Utworzenie kolejki logów USB i zadań"]
-    D --> E["osKernelStart"]
-    E --> F["defaultTask\nUSB CDC, logi, LED"]
-    E --> G["CommunicationTa\nSecure, radio, routing, RX/TX"]
-    E --> H["ReadSensorsTask\nObecnie bez aktywnych pomiarów"]
-    G --> I["Odebrana wiadomość → DebugMessage"]
-    I --> J["Kolejka UsbDebug"]
-    J --> F
+    A["main.c: HAL + zegary + GPIO + SPI1"] --> B["Kernel init + kolejki + RootCar_Init"]
+    B --> C["osKernelStart"]
+    C --> D["defaultTask\nUSB, parser linii, logi, LED"]
+    C --> E["CommunicationTa\nSecure, nRF, trasy, stan samochodu"]
+    C --> F["ReadSensorsTask\nObecnie bez aktywnych pomiarów"]
+    D -->|"Kolejka 8 żądań"| E
+    E -->|"Kolejka logów"| D
 ```
 
-| Zadanie | Priorytet | Stos | Aktualna praca |
+| Zadanie | Priorytet | Stos | Działanie |
 |---|---|---:|---|
-| `defaultTask` | Normal | 1024 B | inicjalizacja USB, `UsbDebug_Process()`, zmiana LED i log `ROOT alive` co 15 s; `osDelay(2)` |
-| `CommunicationTa` | High | 4096 B | inicjalizacja Secure/radia/tras, `Communication_Process()`, opróżnianie RX do logów; `osDelay(1)` |
-| `ReadSensorsTask` | BelowNormal | 2048 B | czeka na komunikację, następnie pętla z `osDelay(10000)`; przykładowe wysyłanie jest zakomentowane |
+| defaultTask | Normal | 2048 B | inicjalizacja USB, parser, `UsbDebug_Process`, LED / ROOT alive co 15 s; osDelay(2) |
+| CommunicationTa | High | 4096 B | radio, Secure, oba urządzenia, żądania i `RootCar_Process`; osDelay(1) |
+| ReadSensorsTask | BelowNormal | 2048 B | czeka na komunikację, następnie osDelay(10000); kod przykładowy jest zakomentowany |
 
-Powyższe opóźnienia `osDelay` są podane w tickach RTOS. HAL ma osobną bazę
-czasu na TIM10, zdefiniowaną w `stm32f4xx_hal_timebase_tim.c`.
+Tick RTOS: 1 kHz. HAL używa osobnego TIM10. Heap FreeRTOS: **24576 B**.
+Kolejka logów ma 16 wpisów. Utworzenie wymaganych kolejek jest sprawdzane;
+niepowodzenie zatrzymuje inicjalizację. Błędy komunikacji tego samego rodzaju
+są logowane najwyżej raz na sekundę, żeby nie wypierały odpowiedzi na komendy.
 
-Inicjalizacja zadania komunikacji przebiega kolejno:
+Przy nieudanej inicjalizacji sesji/radia/trasy zadanie komunikacji nadal pozostaje
+w pętli błędu, jak w pierwotnym kodzie. Automatyczne odtwarzanie po takim błędzie
+nie jest jeszcze zaimplementowane.
 
-1. Utworzenie lokalnej sesji Root z trwałym licznikiem uruchomień.
-2. Autoryzacja MeasurementUnit z jego indywidualnym kluczem.
-3. Uruchomienie nRF z fizycznym adresem Root.
-4. Inicjalizacja `Communication` i dodanie trasy do MeasurementUnit.
-5. Pętla odbioru i nadawania; odebrane wiadomości trafiają do `DebugMessage`.
-
-Przy błędzie inicjalizacji kod loguje przyczynę i pozostaje w pętli oczekiwania.
-Nie ma obecnie automatycznej ponownej inicjalizacji po takim błędzie.
-
-### Warstwy komunikacji — aktualny przepływ
-
-```mermaid
-flowchart LR
-    RF["nRF24L01"] --> N["nRF24L01.c / NrfLink"]
-    N --> C["Communication\nRX + routing TX"]
-    C --> S["SecureCommunication\nSecureTransport / SecureProtocol"]
-    S --> Q["Kolejka wiadomości RX"]
-    Q --> T["CommunicationTa\nDebugMessage"]
-    T --> U["UsbDebug → USB CDC"]
-```
-
-W odbiorze najpierw sprawdzana jest ramka Secure, następnie ewentualnie składana
-wiadomość aplikacyjna. TX przechodzi przez kolejkę, szyfrowanie/fragmentację,
-wybór adresu docelowego i nRF. Radio po nadawaniu wraca do nasłuchu na adresie Root.
-
-## 3. Aktualne parametry i ograniczenia
-
-| Element | Konfiguracja z kodu |
-|---|---|
-| Zegar systemowy | 96 MHz, HSE 25 MHz i PLL |
-| SPI1 | mode 0, 8 bitów, MSB first, preskaler /16 — 6 MHz |
-| Piny SPI1 | PA5 SCK, PA6 MISO, PA7 MOSI |
-| nRF CE / CS | PA2 / PA3 |
-| Pozostałe oznaczenia GPIO | LED PC13, `SPI1_EEPROM_CS` PA4 |
-| Radio | kanał 76, 1 Mb/s, 0 dBm, adresy 5 B, dynamic payload, AutoACK |
-| Ramka Secure | maks. 32 B; nagłówek 13 B, tag 8 B, dane do 11 B |
-| Wiadomość aplikacyjna | do 256 B przez fragmentację |
-| Szyfrowanie / uwierzytelnianie | AES-128-CTR / skrócony AES-CMAC 8 B |
-| Kolejki `Communication` | TX 3 wiadomości, RX 3 wiadomości |
-| Timeout wysyłania ramki | 30 ms |
-
-Obecnie Root loguje typ, nadawcę, odbiorcę i payload. Nie ma cache pomiarów,
-dekodowania stanu samochodu ani śledzenia wykonania polecenia. Nazwy typów
-pomiarowych są w [SecureProtocol.h](Core/Inc/SecureProtocol.h).
-
-USB CDC odbiera pakiety i ustawia `recvDone` / `recvLen`, ale aplikacja nie ma
-jeszcze parsera poleceń. Samo wpisanie `car start` do terminala nie wykona akcji.
-
-Root stale obsługuje radio; obecna aplikacja nie realizuje cyklu STOP.
-Usypianie urządzeń pomiarowych i CarStartera jest ich lokalną funkcją.
-
-### Trwałe dane i reset
-
-Licznik uruchomień Root jest zapisywany w sektorze 7 wewnętrznego Flash,
-`0x08060000–0x0807FFFF`. Linker ogranicza obszar programu do **384 KiB**, aby
-oddzielić go od tego sektora. Oznaczenie CS pamięci na PA4 nie oznacza, że
-obecny Root używa zewnętrznej W25Q64.
-
-Licznik wysłanych/odebranych ramek jest częścią sesji Secure. Stan anty-replay
-odebranych sesji peerów nie jest obecnie odtwarzany przez aplikację Root po
-resecie. Trwały licznik własnych uruchomień i trwały stan odebranych wiadomości
-to osobne zagadnienia; nie należy opisywać ich jako jednej funkcji.
-
-## 4. Docelowa rozbudowa o CarStarter — plan
-
-Założenie organizacyjne: zachować obecne zadanie komunikacji i dodać **jeden
-moduł obsługi samochodu**, oparty na przygotowanym `RootCarClient.c/.h`.
-Nie tworzyć osobnego zadania RTOS dla każdej komendy czy każdego pomiaru.
-Obsługa MeasurementUnit pozostaje równolegle aktywna.
+## 3. USB → polecenie → radio → wynik
 
 ```mermaid
 flowchart TD
-    PC["Terminal USB\ncar status / start / stop / timeout"] --> RX["Callback USB\nKopia danych do bufora RX"]
-    RX --> PARSE["defaultTask\nSkładanie linii + parser komend"]
-    PARSE --> CMD["Kolejka żądań aplikacji"]
-    CMD --> COMM["CommunicationTa\nWłaściciel radia i stanu klienta"]
-    COMM --> CLIENT["RootCarClient\nToken READY, request ID, wynik operacji"]
-    CLIENT --> NET["Communication + Secure + nRF"]
-    NET <-->|"Szyfrowane wiadomości"| CAR["CarStarter 0x03\nPomiary i sterowanie silnikiem"]
-    NET <-->|"Raporty pomiarowe"| MEAS["MeasurementUnit 0x02"]
-    COMM --> CACHE["Cache danych\nWartość + ważność + czas odbioru"]
-    COMM --> LOG["UsbDebug\nPotwierdzenia, wyniki, błędy"]
-    LOG --> PC
+    PC["Terminal USB"] --> IRQ["CDC_Receive_FS\nKopia pakietu przed ponownym uzbrojeniem RX"]
+    IRQ --> RING["Pierścień SPSC 512 B\nBez RTOS i Flash w IRQ"]
+    RING --> PARSE["defaultTask\nSkładanie linii CR/LF i parser"]
+    PARSE --> QUEUE["Kolejka 8 żądań aplikacji"]
+    QUEUE --> CAR["CommunicationTa / RootCar\nToken, request ID, cache i wynik"]
+    CAR --> SEND["Communication TX → Secure → nRF"]
+    SEND <-->|"Wiadomości samochodu"| DEVICE["CarStarter"]
+    DEVICE --> RX["nRF → Secure → kolejka RX"]
+    RX --> CAR
+    CAR --> LOG["UsbDebug → terminal"]
 ```
 
-Na diagramie cały przepływ od parsera USB do klienta samochodu jest **planem**.
-Obecnie istnieją już transport, Secure, kolejki komunikacji i logowanie USB.
+Pakiet USB nie jest granicą komendy: obsługiwane są części linii i kilka linii
+w jednym pakiecie. Linia może mieć do 95 znaków, rozróżniana jest wielkość liter.
+Niedozwolone znaki, przepełniona linia lub pierścień nie mogą wykonać fragmentu
+polecenia. Po przepełnieniu pierścienia należy wysłać pustą linię, a potem
+powtórzyć komendę. Pełna kolejka żądań daje jawny komunikat odrzucenia.
 
-Zasady współbieżności planowanej implementacji:
+Tylko CommunicationTa zmienia stan klienta i korzysta z radia/Flash. Parser
+z defaultTask przekazuje żądania przez kolejkę. Cache nie jest współdzielony
+bezpośrednio pomiędzy zadaniami. Odebrane wiadomości MeasurementUnit nadal
+trafiają do `DebugMessage`; wiadomości CarStartera są dekodowane w RootCar.
 
-- Callback USB tylko kopiuje odebrane bajty do bufora; bez wywołań radia i Flash.
-  Pakiety USB nie są granicami komend: trzeba składać linie zakończone CR/LF
-  i obsłużyć przepełnienie bufora.
-- Parser przekazuje żądania do kolejki aplikacji. Nie blokuje logowania USB.
-- `CommunicationTa` obsługuje radio, klienta CarStartera i identyfikatory operacji.
-- Z tego samego zadania aktualizowany jest cache i generowane są odpowiedzi/logi.
-  Przy odczycie cache z innych zadań trzeba zapewnić spójny snapshot.
+## 4. Terminal USB Root — komendy i odczyt pomiarów
 
-### Etapy wdrożenia
+Otwórz port COM modułu Root. Polecenia wpisuj małymi literami i kończ przez
+CR, LF lub CRLF. Wpisz `help` (alias `car help`), aby wyświetlić listę poleceń.
 
-| Etap | Zmiana | Warunek zakończenia |
-|---|---|---|
-| 1. Połączenie | autoryzacja i trasa do wpisu 0x03, dispatch po `sourceId` | Root odbiera CarStarter i nadal odbiera MeasurementUnit |
-| 2. Odczyty | dekodowanie TELEMETRY / READY / TIMEOUT / RESULT, cache | poprawne wartości i jawne oznaczenie danych nieaktualnych |
-| 3. USB | bufor RX, parser linii i kolejka żądań | odczyty oraz niepoprawne komendy obsługiwane bez blokowania radia |
-| 4. Sterowanie | START/STOP, ustawianie czasu, trwałe request ID | rozróżnienie przyjęcia i wyniku, brak ponownego startu po utracie odpowiedzi |
-| 5. Sprawdzenie całości | reset, brak zasięgu, sen, pełne kolejki | poprawna reakcja na błędy i równoległa obsługa obu urządzeń |
+### CarStarter (0x03)
 
-## 5. Dostępność CarStartera i wykonanie polecenia
+Na porcie COM Root odebrany raport samochodu i odpowiedź na `car temperature`
+mają ten sam nagłówek `[RX]` co pomiary MeasurementUnit. Przykładowe linie:
 
-CarStarter ma około **30 s aktywności + 60 s STOP**, więc w spoczynku raporty
-przychodzą mniej więcej co 90 s plus obsługa peryferiów. Podczas rozruchu
-i aktywnych timerów pozostaje aktywny, a raportuje co 60 s. Skonfigurowane USB
-diagnostyczne również może utrzymywać go aktywnego.
+```text
+[RX] SRC=0x03 DST=0x01 TYPE=0x29 LEN=11 DATA="engine=stopped voltage=10060mV adc=valid temp=25.37C remaining=0s limit=900s flags=0x03"
+[RX] SRC=0x03 DST=0x01 TYPE=0x02 LEN=5 DATA="25.37"
+```
 
-Root nie może zakładać, że brak odpowiedzi podczas snu oznacza awarię. Cache
-powinien rozróżniać: aktualne dane, oczekiwanie na planowy kontakt i przekroczony
-czas kontaktu. Proponowany próg oznaczenia danych jako przeterminowanych to
-**180 s od ostatniego poprawnego raportu**; to parametr do wdrożenia i pomiarów.
+`LEN` oznacza liczbę bajtów danych w wiadomości radiowej. W raporcie
+`0x29` pole `DATA` pokazuje te dane po zdekodowaniu. CarStarter wysyła
+po raporcie również ramkę limitu (`0x2B`). Root pomija jej osobny wydruk,
+jeśli limit jest już znany i ma tę samą wartość. Przy pierwszym odczycie
+samego limitu, zmianie wartości lub odpowiedzi na `car timeout` pokazuje np.
+`[RX] SRC=0x03 DST=0x01 TYPE=0x2B LEN=2 DATA="900s"`.
+Pola lokalne Root (`age`, `op`, `id`) można odczytać przez `car cache`.
 
-READY udostępnia sesję, numer okna i pozostały czas jego ważności. Token jest
-wymagany dla START, STOP i SET_TIMEOUT. Klient rezerwuje 1 s marginesu na
-transmisję. Kolejne READY w tym samym oknie nie przedłużają jego terminu.
+| Komenda | Działanie |
+|---|---|
+| car status | pokazuje cache i zleca świeży raport urządzenia |
+| car temperature | zleca nową konwersję DS18B20 |
+| car voltage | pokazuje cache i żąda pełnego raportu z napięciem |
+| car timeout | odczytuje limit gaszenia |
+| car debug on | włącza szczegółowe logi USB CarStartera i czeka na potwierdzenie |
+| car debug off | wyłącza szczegółowe logi USB CarStartera i czeka na potwierdzenie |
+| `car timeout <sekundy>` | ustawia limit od 30 do 3600 sekund, np. `car timeout 900` |
+| `car thresholds` | odczytuje progi wykrywania pracy i zatrzymania w mV |
+| `car thresholds 12960 12950` | zapisuje w CarStarterze próg pracy od 12,960 V i próg zatrzymania poniżej 12,950 V |
+| car start | nowa intencja START z trwałym, niezerowym request ID |
+| `car start 10` | START na 10 minut po świeżej telemetrii i aktualnym READY |
+| car stop | żądanie zgaszenia; potwierdzenie przyjęcia i wynik są osobne |
+| car cancel | anuluje tylko oczekiwanie przed przekazaniem do kolejki radia |
+| car cache | lokalny odczyt cache i stanu operacji; bez transmisji |
+
+Jednocześnie śledzona jest jedna operacja. Podczas niej nowe żądanie otrzymuje
+BUSY. `car cache`, `car help` i `car cancel` pozostają dostępne. Komendy START/STOP
+przekazane już do warstwy komunikacji nie mogą być wycofane przez `car cancel`.
+Root nie realizuje automatycznego ponawiania poleceń sterujących.
+Telemetria `0x29` rozpoczyna raport CarStartera. Przy odczycie lub zapisie
+progów ROOT czeka na końcowe `READY` i dodatkowe 50 ms na przejście radia
+CarStartera do nasłuchu. WetherAI może złożyć polecenie przez USB zaraz po
+telemetrii. Odczyt `car thresholds` może być ponowiony maksymalnie dwa razy
+w ramach 5 s oczekiwania. Udany zapis daje `CAR thresholds saved ...`.
+Wpis `ROOT TX ACK dst=0x03 type=0x2D` oznacza potwierdzenie radiowe
+odczytu. Osobny wpis `CAR thresholds ...` potwierdza odpowiedź aplikacyjną.
+
+Logi szczegółowe CarStartera są domyślnie wyłączone. Polecenie debug czeka
+na READY tak jak odczyty, a po wysłaniu ma 5 s na odpowiedź. Potwierdzenie
+ma postać `CAR debug ON confirmed` lub `CAR debug OFF confirmed`.
+Logi RX/TX, okien, snu i rejestrów radia są widoczne na USB CarStartera.
+Ustawienie pozostaje w RAM podczas STOP i wraca do OFF po resecie
+CarStartera. Włączenie logów pozwala na uśpienie i odłączenie USB.
+ROOT zachowuje diagnostykę rejestrów i adresów po inicjalizacji radia
+oraz po błędach łącza. Polecenie debug steruje szczegółowymi logami CarStartera.
+
+### MeasurementUnit (0x02)
+
+MeasurementUnit sam wysyła pomiary przez radio. Root wypisuje każdy odebrany
+pomiar na porcie COM. Parser USB Root nie ma komendy do odpytywania tego modułu.
+
+Aby odczytać temperaturę, poczekaj na linię zaczynającą się od
+`[RX] SRC=0x02 DST=0x01 TYPE=0x02`. Wartość znajdziesz w polu `DATA`.
+Pozostałe raporty z tego samego źródła rozpoznasz po polu `TYPE`.
+
+| TYPE | Pomiar |
+|---|---|
+| `0x02` | Temperatura |
+| `0x03` | Ciśnienie |
+| `0x04` | Wilgotność |
+| `0x05` | Natężenie oświetlenia |
+
+## 5. Dostępność i maszyna stanów
+
+CarStarter ma około 30 s aktywności + 60 s STOP. W spoczynku raporty przychodzą
+około co 90 s plus obsługa peryferiów. Podczas pracy silnika, rozruchu i
+lokalnych timerów CarStarter oraz radio pozostają aktywne, raporty są co 60 s,
+a token READY zmienia się co 30 s. USB CarStartera domyślnie pozwala na STOP
+(`CAR_USB_KEEP_AWAKE=0`) i jest ponownie inicjalizowane po wybudzeniu.
+Po starcie MCU CarStarter czeka 10 s na otwarcie COM. Root stale obsługuje radio.
+
+Każde żądanie radiowe czeka na aktualny READY, najwyżej **120 s**. READY zawiera
+sesję, numer 30-sekundowego okna i pozostały czas jego ważności. Root zachowuje
+1 s marginesu na transmisję. Kolejne READY nie przedłużają terminu tego samego
+okna. Po przekazaniu żądania do kolejki TX biegnie termin odpowiedzi:
+
+| Żądanie | Termin odpowiedzi |
+|---|---:|
+| START / STOP | do końca ważności READY + 25 s. Od pierwszego ACCEPTED 25 s na wynik końcowy |
+| odczyt / ustawienie czasu lub progów | 5 s |
+
+```mermaid
+stateDiagram-v2
+    [*] --> IDLE
+    IDLE --> WAIT_READY: komenda
+    WAIT_READY --> CANCELLED: car cancel
+    WAIT_READY --> FAILED: brak dostępności przez 120 s / błąd pamięci START
+    WAIT_READY --> WAIT_ACCEPT: sterowanie przekazane do TX
+    WAIT_READY --> WAIT_RESULT: odczyt przekazany do TX
+    WAIT_ACCEPT --> WAIT_RESULT: ACCEPTED
+    WAIT_ACCEPT --> DONE: wynik końcowy bez odebranego ACCEPTED
+    WAIT_ACCEPT --> FAILED: odmowa urządzenia
+    WAIT_ACCEPT --> UNKNOWN: brak odpowiedzi / zmiana sesji
+    WAIT_RESULT --> DONE: prawidłowa odpowiedź końcowa
+    WAIT_RESULT --> FAILED: błąd / timeout odczytu
+    WAIT_RESULT --> UNKNOWN: timeout sterowania / zmiana sesji
+    DONE --> WAIT_READY: następna komenda
+    FAILED --> WAIT_READY: następna komenda
+    CANCELLED --> WAIT_READY: następna komenda
+    UNKNOWN --> WAIT_READY: odczyt statusu lub jawna nowa intencja po weryfikacji
+    UNKNOWN --> DONE: spóźniony wynik sukcesu dla bieżącego ID
+    UNKNOWN --> FAILED: spóźniony wynik błędu dla bieżącego ID
+```
+
+AutoACK nRF oznacza odbiór radiowy; nie potwierdza uruchomienia silnika.
+Przy nieznanym wyniku START/STOP Root zleca odczyt statusu po uzyskaniu
+ważnego READY. Jeśli później dotrze wynik dla zapamiętanego ID, Root wypisuje
+`CAR LATE RESULT` i aktualizuje `car cache`, gdy cache nadal pokazuje tę
+operację. STOP używa ID w sesji Secure ROOT, więc wynik poprzedniego STOP
+nie kończy nowszego żądania. Format STOP wymaga aktualizacji obu firmware’ów.
+Po nieznanym wyniku zapisu progów ich wartości można sprawdzić
+przez `car thresholds`. Po nieznanym wyniku START kolejny START
+jest blokowany do rozliczenia spóźnionego wyniku lub odebrania świeżego raportu
+po przejściu do UNKNOWN z ważnym pomiarem, zatrzymanym silnikiem i zakończoną
+sekwencją. Po resecie Root nie wznawia oczekujących operacji.
+
+### START z WetherAI
+
+WetherAI wysyła jedną komendę `car start <minuty>` przy ręcznym i zaplanowanym
+starcie. ROOT używa świeżej telemetrii z tego samego raportu co aktualny
+`READY`. Jeśli telemetria jeszcze nie dotarła, komenda czeka na raport
+z CarStartera. Po `READY` ROOT zostawia 50 ms na powrót radia do nasłuchu.
 
 ```mermaid
 sequenceDiagram
-    participant U as Użytkownik / USB
-    participant R as Root — plan
+    participant W as WetherAI
+    participant R as ROOT
     participant C as CarStarter
-    C->>R: TELEMETRY + TIMEOUT + READY
-    U->>R: car start
-    R->>R: Sprawdź token, zapisz nowy request ID
-    R->>C: START(session, window, request ID)
-    C-->>R: RESULT: ACCEPTED
-    C->>C: Kluczyk → impuls START → ocena napięcia
-    C-->>R: RESULT: STARTED albo START_FAILED
-    R-->>U: Wynik operacji
-    Note over R,C: Gdy brak wyniku, Root odczytuje status przed decyzją o kolejnej próbie
+    W->>R: car start 10
+    C-->>R: TELEMETRY 0x29 i READY 0x28
+    R->>R: Sprawdza stan i trwale rezerwuje ID
+    R->>C: START 0x23 z tokenem, ID i minutami
+    C->>C: Weryfikuje stan i zapisuje ID wraz z czasem
+    C-->>R: ACCEPTED
+    C->>C: Lokalna sekwencja rozruchu
+    C-->>R: STARTED lub START_FAILED i nowa telemetria
+    R-->>W: Wynik START i stan silnika oraz timera
 ```
 
-Planowany stan operacji w Root: `oczekuje na dostępność → wysłano → przyjęto →
-zakończono wynikiem`. Należy dodać także stan `wynik nieznany` po przekroczeniu
-czasu odpowiedzi. Sprzętowy AutoACK nRF potwierdza odbiór radiowy, a nie
-uruchomienie silnika ani wykonanie polecenia aplikacyjnego.
+Przy `UNKNOWN` ROOT może wykonać jeden odczyt statusu. WetherAI korzysta
+z telemetrii odebranej po przekazaniu START do radia. Raport z działającym
+silnikiem, zgodnym limitem i aktywnym timerem potwierdza obserwowany stan.
+Ręczne `car start` bez minut używa zapisanego limitu i dotychczasowej ramki
+10 B. Wariant z minutami wymaga bieżącego firmware CarStartera i ROOT.
 
-START nie powinien być wykonywany automatycznie po wielu cyklach oczekiwania.
-Proponowana polityka: oczekiwanie na najbliższe READY z jawnym limitem czasu
-i możliwością anulowania; po upływie limitu ponowne zlecenie przez użytkownika.
-To zachowanie wymaga dopiero implementacji. Utrata odpowiedzi nie może
-powodować samoczynnego wysłania nowej intencji START z innym request ID.
+### Fizyczna sekwencja START po stronie CarStarter
 
-Identyfikator nowej intencji START powinien być niezerowy, trwały i zapisany
-przed wysłaniem. Powtórzenie tej samej intencji używa tego samego ID. Restart
-Root nie może przywracać licznika do wartości, które wcześniej wykorzystano.
+Termin „fizyczna sekwencja START” oznacza sterowanie rzeczywistymi wyjściami MCU
+podłączonymi do instalacji samochodu, a nie komunikację HTTP/USB/nRF. Po
+zaakceptowaniu `START 0x23` CarStarter wykonuje lokalnie:
 
-## 6. Planowane komendy USB i cache
+1. `KEY=true` — załączenie linii zapłonu/kluczyka.
+2. Po `CAR_KEY_SETTLE_MS = 200 ms`: `START_BUTTON=true`.
+3. Po `CAR_BUTTON_PULSE_MS = 2200 ms`: `START_BUTTON=false`.
+4. Obserwację napięcia po impulsie przez maksymalnie `CAR_START_OBSERVE_MS = 15000 ms`.
+   `KEY` pozostaje włączony do potwierdzenia rozruchu lub upływu tego czasu.
+5. CarStarter potwierdza rozruch i wyłącza `KEY`, gdy ważny pomiar jest równy
+   zapisanemu progowi pracy (`runningMv`) lub wyższy.
+6. Jeżeli silnik jest rozpoznany jako pracujący, CarStarter uzbraja lokalny
+   `autoStop` z wcześniej potwierdzonym limitem. Timer działa w MCU niezależnie
+   od Raspberry Pi i Roota.
 
-Poniższe komendy **nie są jeszcze zaimplementowane**:
+## 6. Cache samochodu
 
-| Komenda | Planowane działanie |
+### Przykład odczytu przez `car cache`
+
+```text
+CAR FRESH engine=stopped voltage=10064mV adc=valid temp=25.06C remaining=0s limit=900s flags=0x03 age=0s op=IDLE id=0
+```
+
+CarStarter zgłosił zatrzymany silnik, napięcie 10,064 V i temperaturę 25,06 °C.
+Limit automatycznego gaszenia wynosi 900 s (15 min). W tym przykładzie żaden
+licznik gaszenia nie jest aktywny, więc `remaining=0s`.
+
+| Pole | Jak odczytać wartość |
 |---|---|
-| `car status` | żądanie raportu stanu; pokazanie wieku i ważności danych |
-| `car temperature` | świeży pomiar DS18B20 |
-| `car voltage` | żądanie napięcia w ramach pełnego raportu |
-| `car start` | żądanie rozruchu z aktualnym tokenem i request ID |
-| `car stop` | żądanie zgaszenia z aktualnym tokenem |
-| `car timeout` | odczyt zapisanego limitu gaszenia |
-| `car timeout 900` | zapis 900 s; dopuszczalny zakres 30–3600 s |
+| `flags=0x03` | W ostatnim pełnym raporcie ustawione były bity `0x01` i `0x02`. CarStarter uznał oba pomiary za ważne. |
+| `age=0s` | Od odebrania przez Root ostatniego pełnego raportu minęła mniej niż sekunda. Root wyświetla `FRESH` poniżej 180 s, a od 180 s wyświetla `STALE`. Osobna odpowiedź na `car temperature` aktualizuje temperaturę i zachowuje dotychczasowy wiek pełnego raportu. |
+| `op=IDLE` | Stan obsługi polecenia po stronie Root. W stanie początkowym `IDLE` Root nie czeka na wykonanie komendy. Pozostałe stany operacji pokazuje diagram w sekcji 5. |
+| `id=0` | Identyfikator żądania rozruchu. Zero oznacza brak przypisanego numeru. Root nadaje niezerowy numer przy przygotowaniu `car start` do wysłania i po nim rozpoznaje odpowiedź dla tego żądania. |
 
-Cache CarStartera powinien przechowywać: stan silnika `unknown/stopped/running`,
-napięcie w mV, temperaturę w setnych °C, flagi poprawności pomiarów, aktywne
-timery, czas pozostały do zgaszenia, zapisany limit, czas odbioru oraz ostatni
-wynik operacji. `unknown` i nieważny pomiar trzeba pokazywać jawnie.
-Napięcie nie jest bezpośrednim pomiarem procentu naładowania akumulatora.
+Każdy ustawiony bit pola `flags` ma osobne znaczenie.
 
-Ustawienie limitu podczas pracy CarStartera zmienia bieżące odliczanie liczone
-od zakończenia próby rozruchu. Root powinien potwierdzić zapis dopiero po
-`TIMEOUT_SAVED`, a odczytaną wartość pokazać jako ustawienie urządzenia.
+| Bit | Maska | Znaczenie ustawionego bitu |
+|---|---|---|
+| 0 | `0x01` | Pomiar napięcia z ADC jest ważny. |
+| 1 | `0x02` | Pomiar temperatury jest ważny. |
+| 2 | `0x04` | Trwa odliczanie do automatycznego zgaszenia silnika. |
+| 3 | `0x08` | Aktywny jest licznik gaszenia uruchomiony przyciskiem. |
+| 4 | `0x10` | CarStarter wykonuje sekwencję sterowania silnikiem. |
+| 5 | `0x20` | CarStarter zgłasza problem z pamięcią trwałą. |
 
-Pojedynczy klik lokalnego przycisku CarStartera anuluje automatyczne gaszenie,
-podwójny uruchamia osobne odliczanie 20 s, a długi jest logowany. Root powinien
-prezentować te lokalne zmiany na podstawie telemetrii i wyników, bez ponownego
-narzucania poprzedniego stanu. Lokalny timer działa niezależnie od łączności.
+### Aktualizacja danych
 
-## 7. Kontrakt wiadomości CarStartera
+Root dekoduje stan silnika (`unknown/stopped/running`), napięcie w mV,
+temperaturę w setnych °C, flagi pomiarów, aktywne timery, czas pozostały do
+zgaszenia, limit gaszenia oraz wynik operacji. Przechowuje czasy odbioru.
+Raport starszy niż **180 s** jest oznaczany STALE; nieważny ADC nie potwierdza
+stanu silnika. Temperatura ma własną ważność i czas odbioru. Napięcie nie jest
+przeliczane na procent naładowania akumulatora.
 
-Liczby wielobajtowe są kodowane **big endian**. Sesja u32 i okno u16 tworzą
-token. Wiadomości samochodu mają do 11 B payloadu i mieszczą się w jednej
-ramce Secure; nie wymagają zmiany mechanizmu fragmentacji.
+`car cache` nie odświeża daty pomiaru. Pozostały czas jest przybliżany przez
+odjęcie wieku raportu od ostatniej wartości; dane przeterminowane nie wskazują
+aktualnego odliczania. Limit z SET_TIMEOUT jest potwierdzany dopiero wynikiem
+TIMEOUT_SAVED. Zmiany lokalnym przyciskiem CarStartera są odzwierciedlane
+w telemetrii/wynikach i nie powodują przywracania poprzedniego ustawienia.
+
+## 7. Parametry komunikacji i format danych
+
+| Element | Konfiguracja |
+|---|---|
+| Zegar MCU / SPI1 | 96 MHz / mode 0, 8 bitów, MSB, /16 = 6 MHz |
+| Piny SPI1 | PA5 SCK, PA6 MISO, PA7 MOSI |
+| nRF CE / CS | PA2 / PA3 |
+| Radio | kanał 100, 250 kb/s, 0 dBm, adres 5 B, dynamic payload, AutoACK |
+| Secure | AES-128-CTR + AES-CMAC 8 B |
+| Ramka | do 32 B: nagłówek 13 B + dane do 11 B + tag 8 B |
+| Wiadomość aplikacyjna | do 256 B, fragmentacja istniejącej warstwy |
+| Communication | kolejki CMSIS TX 3 / RX 3; timeout ramki 30 ms |
+
+Wartości samochodu są big endian; bez surowych struktur C i float.
+Kody są w lokalnym [CarProtocol.h](Core/Inc/CarProtocol.h).
 
 | Typ | Kod | Payload / odpowiedź |
 |---|---|---|
-| GET_TEMPERATURE | `0x20` | pusty; odpowiedź TEMPERATURE `0x02`, ASCII °C lub `ERR` |
-| GET_VOLTAGE | `0x21` | pusty; odpowiedź pełnym raportem |
-| GET_STATUS | `0x22` | pusty; odpowiedź pełnym raportem |
-| START | `0x23` | session u32 + window u16 + request ID u32 |
-| SET_TIMEOUT | `0x24` | session u32 + window u16 + seconds u16 |
-| GET_TIMEOUT | `0x25` | pusty; odpowiedź TIMEOUT |
-| STOP | `0x26` | session u32 + window u16 |
-| READY | `0x28` | session u32 + window u16 + pozostałe sekundy u8 + wersja u8 |
-| TELEMETRY | `0x29` | wersja, stan silnika, flagi, napięcie, temperatura, czas pozostały, limit |
-| RESULT | `0x2A` | kod komendy u8 + wynik u8 + request ID u32 |
-| TIMEOUT | `0x2B` | seconds u16 |
+| GET_TEMPERATURE | 0x20 | pusty → TEMPERATURE 0x02, ASCII °C lub ERR |
+| GET_VOLTAGE / GET_STATUS | 0x21 / 0x22 | pusty → pełny raport |
+| START | 0x23 | session u32 + window u16 + request ID u32. Opcjonalny bajt minut 1–30 |
+| SET_TIMEOUT | 0x24 | session u32 + window u16 + seconds u16 |
+| GET_TIMEOUT | 0x25 | pusty → TIMEOUT |
+| STOP | 0x26 | session u32 + window u16 + request ID u32 |
+| SET_DEBUG | 0x27 | jeden bajt 00/01 → odpowiedź 0x27 z aktualnym stanem logów |
+| READY | 0x28 | session u32 + window u16 + pozostałe sekundy u8 + wersja u8 |
+| TELEMETRY | 0x29 | 11 B: wersja, silnik, flagi, napięcie, temperatura, czas pozostały, limit |
+| RESULT | 0x2A | kod komendy u8 + wynik u8 + request ID u32. Dla STOP także sesja ROOT u32 |
+| TIMEOUT | 0x2B | seconds u16 |
 
-Pełny układ TELEMETRY, kody RESULT oraz przygotowane funkcje klienta:
+Root sprawdza nadawcę, długość, wersję i zakresy danych przed aktualizacją cache.
+Dla START wynik zawiera pasujący request ID. Dla STOP ROOT dopasowuje wynik
+po ID żądania i własnej sesji Secure.
 
-- [Protokół CarStartera](<../STM32_16.NRF24L01 _F411_CarStarter/Integration/ROOT_PROTOCOL.md>)
-- [RootCarClient.h](<../STM32_16.NRF24L01 _F411_CarStarter/Integration/RootCarClient.h>)
-- [RootCarClient.c](<../STM32_16.NRF24L01 _F411_CarStarter/Integration/RootCarClient.c>)
-- [CarProtocol.h](<../STM32_16.NRF24L01 _F411_CarStarter/Core/Inc/CarProtocol.h>)
-- [Opis działania CarStartera](<../STM32_16.NRF24L01 _F411_CarStarter/README.md>)
+Pełne offsety i kody wyników:
+[Protokół CarStartera](<../STM32_16.NRF24L01 _F411_CarStarter/Integration/ROOT_PROTOCOL.md>).
+Zachowanie wykonawcze, czujniki i lokalny przycisk:
+[README CarStartera](<../STM32_16.NRF24L01 _F411_CarStarter/README.md>).
+Pomocniczy klient w jego folderze Integration był punktem wyjścia; Root używa
+teraz własnego kompletnego modułu RootCar. Nie kopiować wersji Communication
+bez RTOS ani portu W25Q64 z CarStartera do Root.
 
-Te pliki znajdują się w sąsiednim projekcie; nie zostały jeszcze włączone do
-kompilacji Root. Klient pomocniczy obsługuje token i budowanie żądań, ale nie
-zastępuje parsera USB, cache ani pełnej maszyny stanów operacji.
+## 8. Trwałe dane Root
 
-Nie należy kopiować do Root plików `Communication.c/.h` z CarStartera: jego
-wersja używa statycznych kolejek bez RTOS, podczas gdy Root ma kolejki CMSIS.
-Nie należy też zastępować obecnego `SecureSessionStorage` wersją zależną od
-W25Q64 bez osobnej decyzji o pamięci Root. Oba urządzenia muszą zachować
-zgodność formatu ramek, ID, adresów i kluczy.
+Root korzysta z wewnętrznego Flash STM32. Oznaczenie CS na PA4 nie oznacza
+aktywnej obsługi zewnętrznej W25Q64.
 
-## 8. Sprawdzenie po przyszłym wdrożeniu
+| Obszar | Zakres | Zastosowanie |
+|---|---|---|
+| Sektory 0–5 | 0x08000000–0x0803FFFF | program — linker **256 KiB** |
+| Sektor 6 | 0x08040000–0x0805FFFF | trwały dziennik request ID START |
+| Sektor 7 | 0x08060000–0x0807FFFF | istniejący licznik uruchomień sesji Secure |
 
-- Odbiór i rozróżnienie raportów 0x02 / 0x03; brak regresji MeasurementUnit.
-- Odrzucanie ramek z błędnym tagiem, starego tokena i powtórzonego START.
-- USB: komendy podzielone pomiędzy pakiety, kilka komend w pakiecie,
-  niepoprawne argumenty, zbyt długa linia i pełna kolejka.
-- Sen CarStartera, najbliższe READY, anulowanie oczekiwania i limit jego czasu.
-- Brak AutoACK, brak wyniku aplikacyjnego po ACCEPTED i odczyt statusu.
-- Reset Root lub CarStartera w trakcie oczekiwania/operacji, bez automatycznego
-  ponownego rozruchu; trwałość request ID i licznika sesji.
-- Zmiana limitu podczas pracy, lokalny przycisk oraz nieważne/stare pomiary.
+Przed każdą nową intencją START zapisywany i weryfikowany jest ID oraz jego
+uzupełnienie bitowe. Dopiero potem żądanie trafia do TX. Utrata zasilania
+podczas rezerwacji nie może spowodować wysłania częściowo zapisanego ID.
+Pominięte rezerwacje są dopuszczalne; ponowne użycie wykonanego ID nie jest.
 
-Ten README dokumentuje aktualny kod i uzgodniony kierunek rozbudowy.
-Implementacja kolejnych etapów powinna aktualizować status sekcji planowanych.
-Przykłady w `!STM32_NRF__RTOS_ENC_Example` są osobną dokumentacją referencyjną.
+Sektor 6 mieści **16384 rezerwacje** i nie jest automatycznie kasowany. Pełny,
+nieczytelny lub niepoprawny dziennik blokuje nowy START z komunikatem błędu;
+odczyty i STOP pozostają dostępne. Dotychczasowej zawartości sektora 6 nie
+kasujemy przy pierwszym uruchomieniu. Przy starych danych w tym obszarze
+konieczne jest świadome przygotowanie pamięci. Nie kasować liczników sesji
+ani request ID jako rutynowej metody rozwiązywania błędów komunikacji.
+
+Root zachowuje własny licznik bootów po resecie. Stan odbioru sesji peerów
+pozostaje w RAM, jak w pierwotnej aplikacji: nie wdrożono trwałego odtwarzania
+całego anty-replay odbiornika. CarStarter sam sprawdza token okna i przechowuje
+swoje liczniki. Po resecie Root nie wysyła sterowania samoczynnie.
+
+## 9. Budowanie i testy
+
+W CubeIDE nowe pliki są w Core/Src i Core/Inc. Odświeżyć projekt i budować
+Debug / Release. Alternatywnie:
+
+```powershell
+python tools/build.py
+python tools/build.py --debug
+python -m pip install --target build/test-deps unicorn pyelftools
+python tools/test.py
+```
+
+`--gcc <pełna ścieżka do arm-none-eabi-gcc.exe>` wskazuje konkretny kompilator.
+Wyniki: `build/release/Root.elf/.hex` i `build/debug/Root.elf/.hex`.
+Skrypt wykrywa toolchain STM32CubeIDE w C:/ST. Testy mogą też korzystać
+z zależności zainstalowanych wcześniej w sąsiednim projekcie CarStarter.
+
+Testy wykonują produkcyjny kod ARM C w Unicorn. Obejmują składanie pakietów USB,
+CR/LF, niepoprawne argumenty, długie linie, overflow i pełną kolejkę, cykl
+START/STOP, utratę ACCEPTED/wyniku bez ponowienia sterowania, odrzucanie
+niepasujących ID, tokeny, rollover ticka, reset sesji, walidację cache i trwały
+dziennik ID z przerwanym zapisem oraz pełnym/uszkodzonym sektorem.
+Nie emulują USB/nRF jako peryferiów ani rzeczywistego programowania Flash.
+
+Po regeneracji CubeMX zachować stos defaultTask 512 słów, heap 24576 B,
+wywołania aplikacji w USER CODE oraz rezerwację sektorów 6 i 7 w obu linkerach.
+Nie włączać przykładów z `!STM32_NRF__RTOS_ENC_Example` do kompilacji firmware.
+
+## 10. Co pozostaje do sprawdzenia lub dalszej rozbudowy
+
+- Fizyczna łączność trzech urządzeń i brak regresji raportów MeasurementUnit.
+- USB CDC na płytce: odczyty, zapis czasu, START/STOP, sen i kolejne READY.
+- Reset każdego MCU, utrata zasięgu i odpowiedzi oraz zachowanie lokalnego
+  przycisku/timera CarStartera podczas braku kontaktu z Root.
+- Rzeczywiste zużycie stosów, heap oraz trwałość danych po zaniku zasilania.
+- Ewentualne automatyczne odtwarzanie radia po błędzie inicjalizacji,
+  trwały cache / anty-replay odbiornika oraz osobny interfejs użytkownika.
+- Procedura serwisowej migracji pełnego dziennika request ID, zachowująca
+  monotoniczność identyfikatorów. Obecnie program blokuje START po zapełnieniu.
+
+To są dalsze prace; obsługa poleceń i schematy z wcześniejszych sekcji są już
+częścią bieżącego firmware Root.

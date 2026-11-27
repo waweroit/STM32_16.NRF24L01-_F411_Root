@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #define USB_DEBUG_MESSAGE_SIZE 256u
-#define USB_DEBUG_QUEUE_DEPTH   4u
+#define USB_DEBUG_QUEUE_DEPTH   16u
 
 typedef struct
 {

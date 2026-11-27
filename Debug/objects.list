@@ -4,6 +4,7 @@
 "./Core/Src/Crypto.o"
 "./Core/Src/DeviceKeys.o"
 "./Core/Src/NrfLink.o"
+"./Core/Src/RootCar.o"
 "./Core/Src/SecureCommunication.o"
 "./Core/Src/SecureProtocol.o"
 "./Core/Src/SecureSessionStorage.o"

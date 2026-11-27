@@ -1,3 +1,4 @@
-../Core/Src/SecureSessionStorage.c:13:6:SecureSessionStorage_NextBootCounter	10
-../Core/Src/SecureSessionStorage.c:70:13:ProgramCounter	3
-../Core/Src/SecureSessionStorage.c:93:13:EraseStorageSector	4
+../Core/Src/SecureSessionStorage.c:13:6:SecureSessionStorage_NextCarRequestId	19
+../Core/Src/SecureSessionStorage.c:52:6:SecureSessionStorage_NextBootCounter	10
+../Core/Src/SecureSessionStorage.c:109:13:ProgramCounter	3
+../Core/Src/SecureSessionStorage.c:132:13:EraseStorageSector	4

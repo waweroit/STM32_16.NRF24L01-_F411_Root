@@ -1,5 +1,9 @@
-../Core/Src/freertos.c:111:6:MX_FREERTOS_Init	1
-../Core/Src/freertos.c:158:6:StartDefaultTask	3
-../Core/Src/freertos.c:193:6:StartCommunicationTask	9
-../Core/Src/freertos.c:291:6:StartReadSensorsTask	2
-../Core/Src/freertos.c:336:13:LogCommunicationError	4
+../Core/Src/freertos.c:119:6:MX_FREERTOS_Init	3
+../Core/Src/freertos.c:170:6:StartDefaultTask	3
+../Core/Src/freertos.c:206:6:StartCommunicationTask	23
+../Core/Src/freertos.c:345:6:StartReadSensorsTask	2
+../Core/Src/freertos.c:390:23:InitRadio	4
+../Core/Src/freertos.c:407:13:LogRadioState	6
+../Core/Src/freertos.c:442:13:CarSend	3
+../Core/Src/freertos.c:447:13:CarSubmit	3
+../Core/Src/freertos.c:452:13:LogCommunicationError	7

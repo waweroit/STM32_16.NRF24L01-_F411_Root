@@ -34,6 +34,8 @@
 #include "CommunicationLink.h"
 #include "NrfLink.h"
 #include "CommunicationDevices.h"
+#include "RootCar.h"
+#include "SecureSessionStorage.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -65,13 +67,17 @@ static const CommunicationDevice_t * const currentDevice = &communicationDevices
 static SecureCommunication_t secureCommunication;
 static NrfLink_t nrfLink;
 static Communication_t communication;
+static bool radioReady;
+static osMessageQueueId_t carCommandQueue;
+static bool CarSend(uint8_t type, const uint8_t *data, uint16_t length);
+static bool CarSubmit(const RootCarCommand *command);
 /* USER CODE END Variables */
 
 /* Definitions for defaultTask */
 osThreadId_t defaultTaskHandle;
 const osThreadAttr_t defaultTask_attributes = {
   .name = "defaultTask",
-  .stack_size = 256 * 4,
+  .stack_size = 512 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
 
@@ -94,6 +100,8 @@ const osThreadAttr_t ReadSensorsTask_attributes = {
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
 static void LogCommunicationError(CommunicationStatus_t status);
+static void LogRadioState(void);
+static NRF24_Status_t InitRadio(void);
 /* USER CODE END FunctionPrototypes */
 
 void StartDefaultTask(void *argument);
@@ -126,7 +134,11 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE END RTOS_TIMERS */
 
   /* USER CODE BEGIN RTOS_QUEUES */
-  (void)UsbDebug_CreateOsObjects();
+  if (!UsbDebug_CreateOsObjects()) Error_Handler();
+  carCommandQueue = osMessageQueueNew(8u, sizeof(RootCarCommand), NULL);
+  if (carCommandQueue == NULL) Error_Handler();
+  const RootCarIo carIo = {CarSend, SecureSessionStorage_NextCarRequestId, CarSubmit, Debug};
+  RootCar_Init(&carIo);
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
@@ -169,6 +181,7 @@ void StartDefaultTask(void *argument)
   {
     uint32_t now = HAL_GetTick();
 
+    RootCar_UsbProcess();
     UsbDebug_Process();
 
     if (ToggleLed != 0u && (uint32_t)(now - lastLedToggle) >= 15000u)
@@ -209,6 +222,7 @@ void StartCommunicationTask(void *argument)
       osDelay(1000u);
     }
   }
+  RootCar_SetLocalSession(secureCommunication.localSessionId);
 
   /* Authorize the selected peer with that device's individual key. */
   if (!SecureCommunication_AuthorizePeer(&secureCommunication,
@@ -222,17 +236,19 @@ void StartCommunicationTask(void *argument)
     }
   }
 
+  const CommunicationDevice_t *carDevice = &communicationDevices[2];
+  if (!SecureCommunication_AuthorizePeer(&secureCommunication, carDevice->deviceId, carDevice->deviceKey))
+  {
+    Debug("CarStarter authorization failed\r\n");
+    for (;;) osDelay(1000u);
+  }
+
   /* 2. Hardware/link layer: SPI + GPIO + physical nRF24 address only. */
-  nrfStatus = NrfLink_Init(&nrfLink,
-                           &hspi1,
-                           NRF24_CE_GPIO_Port,
-                           NRF24_CE_Pin,
-                           SPI1_NRF24_CS_GPIO_Port,
-                           SPI1_NRF24_CS_Pin,
-                           currentDevice->nrfAddress);
+  nrfStatus = InitRadio();
   if (nrfStatus != NRF24_OK)
   {
     DebugPrintf("NRF init failed: %s\r\n", NRF24_StatusToString(nrfStatus));
+    LogRadioState();
     for (;;)
     {
       osDelay(1000u);
@@ -245,7 +261,8 @@ void StartCommunicationTask(void *argument)
       !Communication_AddRoute(&communication,
                                 measurementDevice->deviceId,
                                 measurementDevice->nrfAddress,
-                                NRF_LINK_ADDRESS_SIZE))
+                                NRF_LINK_ADDRESS_SIZE) ||
+      !Communication_AddRoute(&communication, carDevice->deviceId, carDevice->nrfAddress, NRF_LINK_ADDRESS_SIZE))
   {
     Debug("Communication routing init failed\r\n");
     for (;;)
@@ -256,26 +273,63 @@ void StartCommunicationTask(void *argument)
 
   DebugPrintf("Communication initialized: logical ID=0x%02X\r\n",
               currentDevice->deviceId);
+  LogRadioState();
+  radioReady = true;
+  uint32_t radioRetryAt = HAL_GetTick();
 
   for (;;)
   {
-    CommunicationStatus_t status = Communication_Process(&communication);
+    RootCarCommand command;
+    /* Bounded drain: the USB producer cannot starve radio service. */
+    for (unsigned i = 0u; i < 8u && osMessageQueueGet(carCommandQueue, &command, NULL, 0u) == osOK; ++i)
+      RootCar_Command(&command, HAL_GetTick());
+
+    if (!radioReady && HAL_GetTick() - radioRetryAt >= 5000u)
+    {
+      radioRetryAt = HAL_GetTick();
+      nrfStatus = InitRadio();
+      radioReady = nrfStatus == NRF24_OK;
+      DebugPrintf("ROOT radio recovery: %s\r\n", NRF24_StatusToString(nrfStatus));
+      if (radioReady) LogRadioState();
+    }
+    CommunicationStatus_t status = radioReady ? Communication_Process(&communication) : COMMUNICATION_IDLE;
 
     if (status != COMMUNICATION_OK && status != COMMUNICATION_IDLE)
     {
       LogCommunicationError(status);
+      CommunicationLinkStatus_t linkStatus = Communication_GetLastLinkStatus(&communication);
+      if (status == COMMUNICATION_PROCESS_LINK_ERROR &&
+          (linkStatus == COMMUNICATION_LINK_ERROR || linkStatus == COMMUNICATION_LINK_TIMEOUT))
+      {
+        radioReady = false;
+        radioRetryAt = HAL_GetTick();
+        /* Don't execute queued control later, after its caller has timed out. */
+        if (osMessageQueueGetCount(communication.txQueue) != 0u)
+        {
+          osMessageQueueReset(communication.txQueue);
+          Debug("ROOT radio unavailable: discarded pending TX; control will not be retried\r\n");
+        }
+      }
     }
 
     while (Communication_TryReceive(&communication, &receivedMessage))
     {
-      DebugMessage("RX",
-                   receivedMessage.sourceId,
-                   receivedMessage.destinationId,
-                   (uint8_t)receivedMessage.messageType,
-                   receivedMessage.payload,
-                   receivedMessage.payloadLength);
+      if (receivedMessage.sourceId == communicationDevices[2].deviceId)
+      {
+        if (!RootCar_OnMessage(receivedMessage.sourceId, receivedMessage.destinationId,
+                              (uint8_t)receivedMessage.messageType,
+                              receivedMessage.payload, receivedMessage.payloadLength, HAL_GetTick()))
+          Debug("CAR malformed/unsupported message\r\n");
+      }
+      else
+      {
+        DebugMessage("RX", receivedMessage.sourceId, receivedMessage.destinationId,
+                     (uint8_t)receivedMessage.messageType, receivedMessage.payload,
+                     receivedMessage.payloadLength);
+      }
     }
 
+    RootCar_Process(HAL_GetTick());
     osDelay(1u);
   }
   /* USER CODE END StartCommunicationTask */
@@ -333,13 +387,82 @@ void StartReadSensorsTask(void *argument)
 
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
+static NRF24_Status_t InitRadio(void)
+{
+  NRF24_Status_t status = NrfLink_Init(&nrfLink, &hspi1, NRF24_CE_GPIO_Port, NRF24_CE_Pin,
+                     SPI1_NRF24_CS_GPIO_Port, SPI1_NRF24_CS_Pin, currentDevice->nrfAddress);
+  if (status == NRF24_OK) {
+    uint8_t rfSetup;
+    NRF24_Status_t readStatus = NRF24_ReadRegister(&nrfLink.radio, 0x06u, &rfSetup);
+    if (readStatus != NRF24_OK) {
+        DebugPrintf("WARN NRF RF_SETUP read failed: %s\r\n", NRF24_StatusToString(readStatus));
+    } else if ((rfSetup & 0x2Eu) != 0x26u) {
+        DebugPrintf("WARN NRF settings not accepted: RF_SETUP=0x%02X, expected 250 kbps / 0 dBm\r\n",
+                    (unsigned)rfSetup);
+    }
+  }
+  return status;
+}
+
+static void LogRadioState(void)
+{
+  const uint8_t registers[] = {0x00u, 0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u,
+                               0x1Du, 0x1Cu, 0x11u};
+  uint8_t values[sizeof(registers)], rx[NRF_LINK_ADDRESS_SIZE], tx[NRF_LINK_ADDRESS_SIZE];
+  for (unsigned i = 0u; i < sizeof(registers); ++i)
+  {
+    if (NRF24_ReadRegister(&nrfLink.radio, registers[i], &values[i]) != NRF24_OK)
+    {
+      Debug("ROOT radio diagnostic SPI read failed\r\n");
+      return;
+    }
+  }
+  if (NRF24_ReadBuffer(&nrfLink.radio, 0x0Au, rx, sizeof(rx)) != NRF24_OK ||
+      NRF24_ReadBuffer(&nrfLink.radio, 0x10u, tx, sizeof(tx)) != NRF24_OK)
+  {
+    Debug("ROOT radio diagnostic address read failed\r\n");
+    return;
+  }
+  DebugPrintf("ROOT radio CONFIG=%02X EN_AA=%02X EN_RXADDR=%02X AW=%02X RETR=%02X CH=%02X RF=%02X CE=%u\r\n",
+              values[0], values[1], values[2], values[3], values[4], values[5], values[6],
+              HAL_GPIO_ReadPin(NRF24_CE_GPIO_Port, NRF24_CE_Pin) == GPIO_PIN_SET);
+  DebugPrintf("ROOT radio FEATURE=%02X DYNPD=%02X RX_PW_P0=%02X\r\n",
+              values[7], values[8], values[9]);
+  DebugPrintf("ROOT radio RX0=%02X%02X%02X%02X%02X TX=%02X%02X%02X%02X%02X\r\n",
+              rx[0], rx[1], rx[2], rx[3], rx[4], tx[0], tx[1], tx[2], tx[3], tx[4]);
+  if (nrfLink.txFailureSnapshotValid)
+  {
+    const uint8_t *sent=nrfLink.txFailureAddress, *ack=nrfLink.txFailureAckAddress;
+    DebugPrintf("ROOT TX snapshot t=%lums CONFIG=%02X TX=%02X%02X%02X%02X%02X ACK_RX0=%02X%02X%02X%02X%02X\r\n",
+                (unsigned long)nrfLink.txFailureAt, nrfLink.txFailureConfig,
+                sent[0], sent[1], sent[2], sent[3], sent[4], ack[0], ack[1], ack[2], ack[3], ack[4]);
+  }
+}
+
+static bool CarSend(uint8_t type, const uint8_t *data, uint16_t length)
+{
+  return radioReady && Communication_Send(&communication, communicationDevices[2].deviceId,
+                            (SecureMessageType_t)type, data, length);
+}
+static bool CarSubmit(const RootCarCommand *command)
+{
+  return carCommandQueue != NULL && osMessageQueuePut(carCommandQueue, command, 0u, 0u) == osOK;
+}
+
 static void LogCommunicationError(CommunicationStatus_t status)
 {
+    static bool logged;
+    static uint32_t lastAt;
+    static CommunicationStatus_t lastStatus;
+    uint32_t now = HAL_GetTick();
+    if (logged && status == lastStatus && now - lastAt < 1000u) return;
+    logged = true; lastAt = now; lastStatus = status;
     if (status == COMMUNICATION_PROCESS_LINK_ERROR)
     {
         DebugPrintf("Communication link error: %s\r\n",
                     CommunicationLink_StatusToString(
                         Communication_GetLastLinkStatus(&communication)));
+        LogRadioState();
     }
     else if (status == COMMUNICATION_SECURE_ERROR)
     {

@@ -46,7 +46,7 @@ MEMORY
 {
   RAM    (xrw)    : ORIGIN = 0x20000000,   LENGTH = 128K
   /* Sector 7 (0x08060000-0x0807FFFF) is reserved for SecureSessionStorage. */
-  FLASH    (rx)    : ORIGIN = 0x8000000,   LENGTH = 384K
+  FLASH    (rx)    : ORIGIN = 0x8000000,   LENGTH = 256K
 }
 
 /* Sections */

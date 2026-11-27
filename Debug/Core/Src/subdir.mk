@@ -11,6 +11,7 @@ C_SRCS += \
 ../Core/Src/Crypto.c \
 ../Core/Src/DeviceKeys.c \
 ../Core/Src/NrfLink.c \
+../Core/Src/RootCar.c \
 ../Core/Src/SecureCommunication.c \
 ../Core/Src/SecureProtocol.c \
 ../Core/Src/SecureSessionStorage.c \
@@ -36,6 +37,7 @@ OBJS += \
 ./Core/Src/Crypto.o \
 ./Core/Src/DeviceKeys.o \
 ./Core/Src/NrfLink.o \
+./Core/Src/RootCar.o \
 ./Core/Src/SecureCommunication.o \
 ./Core/Src/SecureProtocol.o \
 ./Core/Src/SecureSessionStorage.o \
@@ -61,6 +63,7 @@ C_DEPS += \
 ./Core/Src/Crypto.d \
 ./Core/Src/DeviceKeys.d \
 ./Core/Src/NrfLink.d \
+./Core/Src/RootCar.d \
 ./Core/Src/SecureCommunication.d \
 ./Core/Src/SecureProtocol.d \
 ./Core/Src/SecureSessionStorage.d \
@@ -87,7 +90,7 @@ Core/Src/%.o Core/Src/%.su Core/Src/%.cyclo: ../Core/Src/%.c Core/Src/subdir.mk
 clean: clean-Core-2f-Src
 
 clean-Core-2f-Src:
-	-$(RM) ./Core/Src/Communication.cyclo ./Core/Src/Communication.d ./Core/Src/Communication.o ./Core/Src/Communication.su ./Core/Src/CommunicationDevices.cyclo ./Core/Src/CommunicationDevices.d ./Core/Src/CommunicationDevices.o ./Core/Src/CommunicationDevices.su ./Core/Src/CommunicationLink.cyclo ./Core/Src/CommunicationLink.d ./Core/Src/CommunicationLink.o ./Core/Src/CommunicationLink.su ./Core/Src/Crypto.cyclo ./Core/Src/Crypto.d ./Core/Src/Crypto.o ./Core/Src/Crypto.su ./Core/Src/DeviceKeys.cyclo ./Core/Src/DeviceKeys.d ./Core/Src/DeviceKeys.o ./Core/Src/DeviceKeys.su ./Core/Src/NrfLink.cyclo ./Core/Src/NrfLink.d ./Core/Src/NrfLink.o ./Core/Src/NrfLink.su ./Core/Src/SecureCommunication.cyclo ./Core/Src/SecureCommunication.d ./Core/Src/SecureCommunication.o ./Core/Src/SecureCommunication.su ./Core/Src/SecureProtocol.cyclo ./Core/Src/SecureProtocol.d ./Core/Src/SecureProtocol.o ./Core/Src/SecureProtocol.su ./Core/Src/SecureSessionStorage.cyclo ./Core/Src/SecureSessionStorage.d ./Core/Src/SecureSessionStorage.o ./Core/Src/SecureSessionStorage.su ./Core/Src/SecureTransport.cyclo ./Core/Src/SecureTransport.d ./Core/Src/SecureTransport.o ./Core/Src/SecureTransport.su ./Core/Src/UsbDebug.cyclo ./Core/Src/UsbDebug.d ./Core/Src/UsbDebug.o ./Core/Src/UsbDebug.su ./Core/Src/freertos.cyclo ./Core/Src/freertos.d ./Core/Src/freertos.o ./Core/Src/freertos.su ./Core/Src/gpio.cyclo ./Core/Src/gpio.d ./Core/Src/gpio.o ./Core/Src/gpio.su ./Core/Src/main.cyclo ./Core/Src/main.d ./Core/Src/main.o ./Core/Src/main.su ./Core/Src/nRF24L01.cyclo ./Core/Src/nRF24L01.d ./Core/Src/nRF24L01.o ./Core/Src/nRF24L01.su ./Core/Src/spi.cyclo ./Core/Src/spi.d ./Core/Src/spi.o ./Core/Src/spi.su ./Core/Src/stm32f4xx_hal_msp.cyclo ./Core/Src/stm32f4xx_hal_msp.d ./Core/Src/stm32f4xx_hal_msp.o ./Core/Src/stm32f4xx_hal_msp.su ./Core/Src/stm32f4xx_hal_timebase_tim.cyclo ./Core/Src/stm32f4xx_hal_timebase_tim.d ./Core/Src/stm32f4xx_hal_timebase_tim.o ./Core/Src/stm32f4xx_hal_timebase_tim.su ./Core/Src/stm32f4xx_it.cyclo ./Core/Src/stm32f4xx_it.d ./Core/Src/stm32f4xx_it.o ./Core/Src/stm32f4xx_it.su ./Core/Src/syscalls.cyclo ./Core/Src/syscalls.d ./Core/Src/syscalls.o ./Core/Src/syscalls.su ./Core/Src/sysmem.cyclo ./Core/Src/sysmem.d ./Core/Src/sysmem.o ./Core/Src/sysmem.su ./Core/Src/system_stm32f4xx.cyclo ./Core/Src/system_stm32f4xx.d ./Core/Src/system_stm32f4xx.o ./Core/Src/system_stm32f4xx.su ./Core/Src/tiny_aes.cyclo ./Core/Src/tiny_aes.d ./Core/Src/tiny_aes.o ./Core/Src/tiny_aes.su
+	-$(RM) ./Core/Src/Communication.cyclo ./Core/Src/Communication.d ./Core/Src/Communication.o ./Core/Src/Communication.su ./Core/Src/CommunicationDevices.cyclo ./Core/Src/CommunicationDevices.d ./Core/Src/CommunicationDevices.o ./Core/Src/CommunicationDevices.su ./Core/Src/CommunicationLink.cyclo ./Core/Src/CommunicationLink.d ./Core/Src/CommunicationLink.o ./Core/Src/CommunicationLink.su ./Core/Src/Crypto.cyclo ./Core/Src/Crypto.d ./Core/Src/Crypto.o ./Core/Src/Crypto.su ./Core/Src/DeviceKeys.cyclo ./Core/Src/DeviceKeys.d ./Core/Src/DeviceKeys.o ./Core/Src/DeviceKeys.su ./Core/Src/NrfLink.cyclo ./Core/Src/NrfLink.d ./Core/Src/NrfLink.o ./Core/Src/NrfLink.su ./Core/Src/RootCar.cyclo ./Core/Src/RootCar.d ./Core/Src/RootCar.o ./Core/Src/RootCar.su ./Core/Src/SecureCommunication.cyclo ./Core/Src/SecureCommunication.d ./Core/Src/SecureCommunication.o ./Core/Src/SecureCommunication.su ./Core/Src/SecureProtocol.cyclo ./Core/Src/SecureProtocol.d ./Core/Src/SecureProtocol.o ./Core/Src/SecureProtocol.su ./Core/Src/SecureSessionStorage.cyclo ./Core/Src/SecureSessionStorage.d ./Core/Src/SecureSessionStorage.o ./Core/Src/SecureSessionStorage.su ./Core/Src/SecureTransport.cyclo ./Core/Src/SecureTransport.d ./Core/Src/SecureTransport.o ./Core/Src/SecureTransport.su ./Core/Src/UsbDebug.cyclo ./Core/Src/UsbDebug.d ./Core/Src/UsbDebug.o ./Core/Src/UsbDebug.su ./Core/Src/freertos.cyclo ./Core/Src/freertos.d ./Core/Src/freertos.o ./Core/Src/freertos.su ./Core/Src/gpio.cyclo ./Core/Src/gpio.d ./Core/Src/gpio.o ./Core/Src/gpio.su ./Core/Src/main.cyclo ./Core/Src/main.d ./Core/Src/main.o ./Core/Src/main.su ./Core/Src/nRF24L01.cyclo ./Core/Src/nRF24L01.d ./Core/Src/nRF24L01.o ./Core/Src/nRF24L01.su ./Core/Src/spi.cyclo ./Core/Src/spi.d ./Core/Src/spi.o ./Core/Src/spi.su ./Core/Src/stm32f4xx_hal_msp.cyclo ./Core/Src/stm32f4xx_hal_msp.d ./Core/Src/stm32f4xx_hal_msp.o ./Core/Src/stm32f4xx_hal_msp.su ./Core/Src/stm32f4xx_hal_timebase_tim.cyclo ./Core/Src/stm32f4xx_hal_timebase_tim.d ./Core/Src/stm32f4xx_hal_timebase_tim.o ./Core/Src/stm32f4xx_hal_timebase_tim.su ./Core/Src/stm32f4xx_it.cyclo ./Core/Src/stm32f4xx_it.d ./Core/Src/stm32f4xx_it.o ./Core/Src/stm32f4xx_it.su ./Core/Src/syscalls.cyclo ./Core/Src/syscalls.d ./Core/Src/syscalls.o ./Core/Src/syscalls.su ./Core/Src/sysmem.cyclo ./Core/Src/sysmem.d ./Core/Src/sysmem.o ./Core/Src/sysmem.su ./Core/Src/system_stm32f4xx.cyclo ./Core/Src/system_stm32f4xx.d ./Core/Src/system_stm32f4xx.o ./Core/Src/system_stm32f4xx.su ./Core/Src/tiny_aes.cyclo ./Core/Src/tiny_aes.d ./Core/Src/tiny_aes.o ./Core/Src/tiny_aes.su
 
 .PHONY: clean-Core-2f-Src
 

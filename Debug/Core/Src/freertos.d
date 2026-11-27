@@ -47,7 +47,8 @@ Core/Src/freertos.o: ../Core/Src/freertos.c \
  ../Core/Inc/Communication.h ../Core/Inc/CommunicationLink.h \
  ../Core/Inc/SecureCommunication.h ../Core/Inc/CommunicationLink.h \
  ../Core/Inc/NrfLink.h ../Core/Inc/nRF24L01.h \
- ../Core/Inc/CommunicationDevices.h ../Core/Inc/NrfLink.h
+ ../Core/Inc/CommunicationDevices.h ../Core/Inc/NrfLink.h \
+ ../Core/Inc/RootCar.h ../Core/Inc/SecureSessionStorage.h
 ../Middlewares/Third_Party/FreeRTOS/Source/include/FreeRTOS.h:
 ../Core/Inc/FreeRTOSConfig.h:
 ../Middlewares/Third_Party/FreeRTOS/Source/include/projdefs.h:
@@ -106,3 +107,5 @@ Core/Src/freertos.o: ../Core/Src/freertos.c \
 ../Core/Inc/nRF24L01.h:
 ../Core/Inc/CommunicationDevices.h:
 ../Core/Inc/NrfLink.h:
+../Core/Inc/RootCar.h:
+../Core/Inc/SecureSessionStorage.h:

@@ -1,4 +1,6 @@
 #include "Communication.h"
+#include "CarProtocol.h"
+#include "UsbDebug.h"
 
 #include <string.h>
 
@@ -347,8 +349,18 @@ static CommunicationStatus_t ProcessTx(Communication_t *context)
 
         if (linkStatus != COMMUNICATION_LINK_OK)
         {
+            DebugPrintf("ROOT TX failed dst=0x%02X type=0x%02X len=%u link=%s\r\n",
+                message.destinationId, (unsigned)message.messageType, (unsigned)message.payloadLength,
+                CommunicationLink_StatusToString(linkStatus));
             return COMMUNICATION_PROCESS_LINK_ERROR;
         }
+    }
+
+    if ((uint8_t)message.messageType == CAR_MSG_GET_THRESHOLDS ||
+        (uint8_t)message.messageType == CAR_MSG_SET_THRESHOLDS)
+    {
+        DebugPrintf("ROOT TX ACK dst=0x%02X type=0x%02X\r\n",
+                    message.destinationId, (unsigned)message.messageType);
     }
 
     return COMMUNICATION_OK;
