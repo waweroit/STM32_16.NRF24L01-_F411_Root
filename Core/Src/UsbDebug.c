@@ -2,6 +2,7 @@
 
 #include <ctype.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include "cmsis_os.h"
@@ -18,7 +19,17 @@ typedef struct
 static osMessageQueueId_t usbDebugQueueHandle = NULL;
 static uint8_t usbDebugTxBuffer[USB_DEBUG_MESSAGE_SIZE];
 
-volatile UsbDebugStats_t gUsbDebugStats = {0u, 0u, 0u};
+static atomic_uint debugSent, debugDropped, debugPeak, diagnosticSkipped;
+
+UsbDebugStats_t UsbDebug_GetStats(void)
+{
+    return (UsbDebugStats_t){
+        .sentCount = atomic_load_explicit(&debugSent, memory_order_relaxed),
+        .droppedCount = atomic_load_explicit(&debugDropped, memory_order_relaxed),
+        .peakDepth = atomic_load_explicit(&debugPeak, memory_order_relaxed),
+        .diagnosticSkipped = atomic_load_explicit(&diagnosticSkipped, memory_order_relaxed)
+    };
+}
 
 bool UsbDebug_CreateOsObjects(void)
 {
@@ -40,7 +51,15 @@ void Debug(const char *msg)
 
     if (msg == NULL || usbDebugQueueHandle == NULL)
     {
-        ++gUsbDebugStats.droppedCount;
+        atomic_fetch_add_explicit(&debugDropped, 1u, memory_order_relaxed);
+        return;
+    }
+
+    /* Leave room for measurement lines and command results during diagnostic bursts. */
+    if ((strncmp(msg, "ROOT DIAG ", 10u) == 0 || strncmp(msg, "ROOT STAT ", 10u) == 0) &&
+        osMessageQueueGetSpace(usbDebugQueueHandle) <= 4u)
+    {
+        atomic_fetch_add_explicit(&diagnosticSkipped, 1u, memory_order_relaxed);
         return;
     }
 
@@ -60,11 +79,14 @@ void Debug(const char *msg)
     /* Logging must never block a real-time task. */
     if (osMessageQueuePut(usbDebugQueueHandle, &message, 0u, 0u) == osOK)
     {
-        ++gUsbDebugStats.queuedCount;
+        unsigned depth = osMessageQueueGetCount(usbDebugQueueHandle);
+        unsigned peak = atomic_load_explicit(&debugPeak, memory_order_relaxed);
+        while (depth > peak && !atomic_compare_exchange_weak_explicit(
+                   &debugPeak, &peak, depth, memory_order_relaxed, memory_order_relaxed)) {}
     }
     else
     {
-        ++gUsbDebugStats.droppedCount;
+        atomic_fetch_add_explicit(&debugDropped, 1u, memory_order_relaxed);
     }
 }
 
@@ -168,10 +190,10 @@ void UsbDebug_Process(void)
     memcpy(usbDebugTxBuffer, message.data, message.length);
     if (CDC_Transmit_FS(usbDebugTxBuffer, message.length) == USBD_OK)
     {
-        ++gUsbDebugStats.sentCount;
+        atomic_fetch_add_explicit(&debugSent, 1u, memory_order_relaxed);
     }
     else
     {
-        ++gUsbDebugStats.droppedCount;
+        atomic_fetch_add_explicit(&debugDropped, 1u, memory_order_relaxed);
     }
 }

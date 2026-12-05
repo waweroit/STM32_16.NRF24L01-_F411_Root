@@ -1,4 +1,5 @@
 #include "Communication.h"
+#include "stm32f4xx_hal.h"
 #include "CarProtocol.h"
 #include "UsbDebug.h"
 
@@ -122,7 +123,15 @@ bool Communication_Send(Communication_t *context,
         memcpy(message.payload, payload, payloadLength);
     }
 
-    return osMessageQueuePut(context->txQueue, &message, 0u, 0u) == osOK;
+    message.queuedAt = HAL_GetTick();
+    if (osMessageQueuePut(context->txQueue, &message, 0u, 0u) != osOK)
+    {
+        ++context->txFull;
+        return false;
+    }
+    uint32_t depth = osMessageQueueGetCount(context->txQueue);
+    if (depth > context->txPeak) context->txPeak = depth;
+    return true;
 }
 
 CommunicationStatus_t Communication_Process(Communication_t *context)
@@ -283,9 +292,12 @@ static CommunicationStatus_t ProcessRx(Communication_t *context)
 
     if (osMessageQueuePut(context->rxQueue, &message, 0u, 0u) != osOK)
     {
+        ++context->rxFull;
         return COMMUNICATION_RX_QUEUE_FULL;
     }
 
+    uint32_t depth = osMessageQueueGetCount(context->rxQueue);
+    if (depth > context->rxPeak) context->rxPeak = depth;
     return COMMUNICATION_OK;
 }
 
@@ -340,12 +352,22 @@ static CommunicationStatus_t ProcessTx(Communication_t *context)
             return COMMUNICATION_SECURE_ERROR;
         }
 
+        uint32_t txAt = HAL_GetTick();
         linkStatus = context->link.SendFrame(context->link.context,
                                              &route->physicalAddress,
                                              frame,
                                              frameLength,
                                              COMMUNICATION_SEND_TIMEOUT_MS);
         context->lastLinkStatus = linkStatus;
+
+        if ((uint8_t)message.messageType == CAR_MSG_GET_THRESHOLDS ||
+            (uint8_t)message.messageType == CAR_MSG_SET_THRESHOLDS)
+        {
+            ++context->thresholdTxCount;
+            DebugPrintf("ROOT DIAG threshold_tx type=0x%02X queue_ms=%lu link_ms=%lu result=%s\r\n",
+                        (unsigned)message.messageType, (unsigned long)(txAt - message.queuedAt),
+                        (unsigned long)(HAL_GetTick() - txAt), CommunicationLink_StatusToString(linkStatus));
+        }
 
         if (linkStatus != COMMUNICATION_LINK_OK)
         {

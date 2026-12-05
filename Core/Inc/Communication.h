@@ -22,6 +22,7 @@ typedef struct
     uint8_t destinationId;
     SecureMessageType_t messageType;
     uint16_t payloadLength;
+    uint32_t queuedAt;
     uint8_t payload[SECURE_TRANSPORT_MAX_MESSAGE_SIZE];
 } CommunicationMessage_t;
 
@@ -54,6 +55,7 @@ typedef struct
     osMessageQueueId_t rxQueue;
     CommunicationLinkStatus_t lastLinkStatus;
     SecureTransportStatus_t lastSecureStatus;
+    uint32_t txPeak, rxPeak, txFull, rxFull, txDiscarded, thresholdTxCount;
     bool initialized;
 } Communication_t;
 

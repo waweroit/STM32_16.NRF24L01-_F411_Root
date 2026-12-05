@@ -13,12 +13,13 @@ extern "C" {
 
 typedef struct
 {
-    uint32_t queuedCount;
     uint32_t sentCount;
     uint32_t droppedCount;
+    uint32_t peakDepth;
+    uint32_t diagnosticSkipped;
 } UsbDebugStats_t;
 
-extern volatile UsbDebugStats_t gUsbDebugStats;
+UsbDebugStats_t UsbDebug_GetStats(void);
 
 bool UsbDebug_CreateOsObjects(void);
 void UsbDebug_Process(void);

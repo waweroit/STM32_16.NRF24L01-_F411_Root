@@ -403,6 +403,9 @@ NRF24_Status_t NRF24_StartListening(NRF24_Handle_t *handle)
     if (status != NRF24_OK) return status;
     if (poweringUp) HAL_Delay(2u); /* 1.5 ms oscillator startup after power-down. */
     set_ce(handle, GPIO_PIN_SET);
+#ifdef DWT
+    handle->rxCeCycles = DWT->CYCCNT;
+#endif
     HAL_Delay(1u);
     return NRF24_OK;
 }
@@ -474,6 +477,9 @@ NRF24_Status_t NRF24_Send(NRF24_Handle_t *handle, const uint8_t *data,
     if (status != NRF24_OK) return status;
 
     set_ce(handle, GPIO_PIN_SET);
+#ifdef DWT
+    uint32_t previousPollCycles = DWT->CYCCNT;
+#endif
     HAL_Delay(1u); /* Safely exceeds the 10 us minimum CE pulse. */
     set_ce(handle, GPIO_PIN_RESET);
 
@@ -481,7 +487,14 @@ NRF24_Status_t NRF24_Send(NRF24_Handle_t *handle, const uint8_t *data,
     for (;;) {
         status = NRF24_ReadRegister(handle, REG_STATUS, &statusRegister);
         if (status != NRF24_OK) return status;
+#ifdef DWT
+        uint32_t pollCycles = DWT->CYCCNT;
+#endif
         if ((statusRegister & BIT_MASK_TX_DS) != 0u) {
+#ifdef DWT
+            handle->txAckCycles = pollCycles;
+            handle->txAckPollCycles = pollCycles - previousPollCycles;
+#endif
             (void)NRF24_WriteRegister(handle, REG_STATUS, BIT_MASK_TX_DS);
             return NRF24_OK;
         }
@@ -495,6 +508,9 @@ NRF24_Status_t NRF24_Send(NRF24_Handle_t *handle, const uint8_t *data,
             (void)NRF24_FlushTx(handle);
             return NRF24_TIMEOUT;
         }
+#ifdef DWT
+        previousPollCycles = pollCycles;
+#endif
         HAL_Delay(1u);
     }
 }

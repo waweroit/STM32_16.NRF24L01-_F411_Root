@@ -165,6 +165,17 @@ CarStartera. Włączenie logów pozwala na uśpienie i odłączenie USB.
 ROOT zachowuje diagnostykę rejestrów i adresów po inicjalizacji radia
 oraz po błędach łącza. Polecenie debug steruje szczegółowymi logami CarStartera.
 
+Root wypisuje `ROOT STAT` co 15 s. Liczniki ramek i zapełnienia kolejek są
+narastające od startu, a `measurement_types` pokazuje typy zaakceptowanych
+pomiarów od poprzedniego podsumowania. W masce bity od 0 do 3 oznaczają
+temperaturę, ciśnienie, wilgotność i światło.
+
+Dla progów `ROOT DIAG` pokazuje wiek `READY`, czas w kolejce TX, wynik radia
+i odebraną odpowiedź. `observed_ack_to_ce_us` mierzy czas od wykrycia ACK przez
+STM32 do ustawienia CE w trybie RX. `ack_poll_interval_us` podaje odstęp od
+poprzedniego sprawdzenia statusu, a dla pierwszego odczytu od wyzwolenia TX.
+Wynik nie obejmuje sprzętowego czasu wejścia radia w nasłuch po ustawieniu CE.
+
 ### MeasurementUnit (0x02)
 
 MeasurementUnit sam wysyła pomiary przez radio. Root wypisuje każdy odebrany
@@ -309,7 +320,7 @@ Każdy ustawiony bit pola `flags` ma osobne znaczenie.
 | 2 | `0x04` | Trwa odliczanie do automatycznego zgaszenia silnika. |
 | 3 | `0x08` | Aktywny jest licznik gaszenia uruchomiony przyciskiem. |
 | 4 | `0x10` | CarStarter wykonuje sekwencję sterowania silnikiem. |
-| 5 | `0x20` | CarStarter zgłasza problem z pamięcią trwałą. |
+| 5 | `0x20` | CarStarter pracuje z ustawieniami w RAM, bez dostępnej pamięci trwałej W25Q64. |
 
 ### Aktualizacja danych
 

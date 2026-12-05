@@ -54,12 +54,16 @@ static bool StopResult(uint32_t now, uint8_t code, uint32_t id, uint32_t session
     Car_Put32(data+2,id); Car_Put32(data+6,session);
     return RootCar_OnMessage(3u,1u,CAR_MSG_RESULT,data,sizeof(data),now);
 }
-static void Telemetry(uint32_t now, uint8_t engine)
+static void TelemetryWithFlags(uint32_t now, uint8_t engine, uint8_t flags)
 {
-    uint8_t data[11]={1u,engine,3u};
+    uint8_t data[11]={1u,engine,flags};
     Car_Put16(data+3,12345u); Car_Put16(data+5,(uint16_t)-1234);
     Car_Put16(data+7,123u); Car_Put16(data+9,900u);
     RootCar_OnMessage(3u,1u,CAR_MSG_TELEMETRY,data,sizeof(data),now);
+}
+static void Telemetry(uint32_t now, uint8_t engine)
+{
+    TelemetryWithFlags(now,engine,3u);
 }
 static int ParserTests(void)
 {
@@ -189,9 +193,9 @@ static int StartFromReportTests(void)
     RootCarCommand start={.type=ROOT_CAR_START,.startMinutes=10u};
     RootCarCommand status={.type=ROOT_CAR_STATUS};
 
-    /* A spontaneous report satisfies a pending status read before transmission. */
+    /* A spontaneous RAM-mode report satisfies STATUS and can authorize START. */
     Init(); RootCar_Command(&status,0u); RootCar_Process(1u);
-    Telemetry(100u,1u);
+    TelemetryWithFlags(100u,1u,0x23u);
     CHECK(sends==0u && RootCar_GetState()->operation==ROOT_CAR_DONE);
     RootCar_Command(&start,101u); RootCar_Process(102u);
     CHECK(sends==0u);
@@ -219,8 +223,8 @@ static int StartFromReportTests(void)
     CHECK(sends==2u && sentType==CAR_MSG_GET_STATUS && RootCar_GetState()->operation==ROOT_CAR_UNKNOWN);
     RootCar_Process(84203u); CHECK(sends==2u);
 
-    /* A recent report with an active engine blocks the request before TX. */
-    Init(); Telemetry(0u,2u); Ready(1u,0x102u);
+    /* RAM mode still requires a confirmed stop. */
+    Init(); TelemetryWithFlags(0u,2u,0x23u); Ready(1u,0x102u);
     RootCar_Command(&start,2u); RootCar_Process(51u);
     CHECK(sends==0u && allocations==0u && RootCar_GetState()->operation==ROOT_CAR_FAILED);
     return 0;
@@ -290,7 +294,8 @@ static int ThresholdTests(void)
     CHECK(sends==1u && RootCar_GetState()->operation==ROOT_CAR_WAIT_READY);
     unsigned before=logs;
     CHECK(RootCar_OnMessage(3u,1u,CAR_MSG_THRESHOLDS,reply,sizeof(reply),3004u));
-    CHECK(logs==before && RootCar_GetState()->operation==ROOT_CAR_WAIT_READY);
+    CHECK(logs==before+2u && strstr(lastLog,"ROOT DIAG threshold_ignored") &&
+          RootCar_GetState()->operation==ROOT_CAR_WAIT_READY);
     uint8_t timeout[2]; Car_Put16(timeout,900u);
     CHECK(RootCar_OnMessage(3u,1u,CAR_MSG_TIMEOUT,timeout,sizeof(timeout),3005u));
     RootCar_Process(3100u); CHECK(sends==1u);
