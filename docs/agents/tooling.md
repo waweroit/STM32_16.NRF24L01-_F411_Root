@@ -19,6 +19,6 @@ python tools/test.py
 
 Wyniki kompilacji to `build/release/Root.elf` i `build/debug/Root.elf` oraz odpowiadające pliki HEX. `--gcc` pozwala wskazać inny kompilator. Testy można uruchomić także z zależnościami projektu w `build/test-deps`. [Budowanie i testy w README](../../README.md#9-budowanie-i-testy)
 
-Repozytorium nie ma osobnego polecenia lint. Do kontroli białych znaków można użyć `git diff --check`. Pełna kontrola bieżących zmian zgłosiła spacje na końcu wierszy w istniejącej wygenerowanej mapie w `Debug/`.
+Repozytorium nie ma osobnego polecenia lint. Do kontroli białych znaków można użyć `git diff --check`. CubeIDE generuje lokalny katalog `Debug/`, który Git ignoruje.
 
 Unicorn sprawdza kod ARM z zastępczymi peryferiami, w tym parser USB, cykl komend, terminy READY, cache, dziennik ID i zachowanie warstwy radiowej. USB CDC, fizyczną łączność między trzema węzłami i operacje Flash sprawdzaj na płytce. Przed wgraniem zweryfikuj płytkę, wariant i plik ELF. Przy regeneracji CubeMX stosuj ustawienia pamięci i instrukcje dla plików `USER CODE` opisane w README. [Weryfikacja sprzętowa](../../README.md#10-co-pozostaje-do-sprawdzenia-lub-dalszej-rozbudowy)

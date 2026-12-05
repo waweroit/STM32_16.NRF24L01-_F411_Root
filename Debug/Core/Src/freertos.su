@@ -1,9 +1,0 @@
-../Core/Src/freertos.c:119:6:MX_FREERTOS_Init	32	static
-../Core/Src/freertos.c:170:6:StartDefaultTask	24	static
-../Core/Src/freertos.c:206:6:StartCommunicationTask	360	static
-../Core/Src/freertos.c:345:6:StartReadSensorsTask	16	static
-../Core/Src/freertos.c:390:23:InitRadio	32	static
-../Core/Src/freertos.c:407:13:LogRadioState	144	static
-../Core/Src/freertos.c:442:13:CarSend	24	static
-../Core/Src/freertos.c:447:13:CarSubmit	16	static
-../Core/Src/freertos.c:452:13:LogCommunicationError	24	static

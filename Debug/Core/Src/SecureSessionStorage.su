@@ -1,4 +1,0 @@
-../Core/Src/SecureSessionStorage.c:13:6:SecureSessionStorage_NextCarRequestId	56	static
-../Core/Src/SecureSessionStorage.c:52:6:SecureSessionStorage_NextBootCounter	40	static
-../Core/Src/SecureSessionStorage.c:109:13:ProgramCounter	32	static
-../Core/Src/SecureSessionStorage.c:132:13:EraseStorageSector	40	static
