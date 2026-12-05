@@ -28,6 +28,7 @@ static uint16_t reportWindow;
 static uint8_t usbRing[USB_RING_SIZE];
 static atomic_ushort usbHead, usbTail;
 static atomic_bool usbOverflow;
+static atomic_uint usbRxPeak, usbRxDrops;
 static char line[USB_LINE_SIZE];
 static unsigned lineLength;
 static bool discardLine;
@@ -99,7 +100,6 @@ static bool ReadyAfterReport(uint32_t now)
 static const char *StartRejection(void)
 {
     if (!(car.flags&1u)) return "invalid ADC";
-    if (car.flags&0x20u) return "CarStarter storage error";
     if (car.flags&0x1Cu) return "engine sequence or timer active";
     if (car.engine!=1u) return "engine not confirmed stopped";
     return NULL;
@@ -141,6 +141,7 @@ void RootCar_Init(const RootCarIo *callbacks)
     reportSession=0u; reportWindow=0u;
     responseAt=localSession=stopSequence=uncertainStartId=uncertainStopId=0u;
     atomic_init(&usbHead,0u); atomic_init(&usbTail,0u); atomic_init(&usbOverflow,false);
+    atomic_init(&usbRxPeak,0u); atomic_init(&usbRxDrops,0u);
     lineLength=0u; discardLine=false;
 }
 void RootCar_SetLocalSession(uint32_t session) { localSession=session; }
@@ -223,6 +224,13 @@ void RootCar_Process(uint32_t now)
         car.sentAt=responseAt=now; sentSession=car.session;
         if (car.command.type==ROOT_CAR_THRESHOLDS_GET) {
             thresholdReadAt=now; thresholdReadAttempts=1u;
+        }
+        if (car.command.type==ROOT_CAR_THRESHOLDS_GET || car.command.type==ROOT_CAR_THRESHOLDS_SET) {
+            Log("ROOT DIAG threshold_queued t_ms=%lu wait_ready_ms=%lu ready_age_ms=%lu report_age_ms=%lu paired=%u window=%u\r\n",
+                (unsigned long)now, (unsigned long)(now-car.operationAt),
+                (unsigned long)(now-car.readyAt), (unsigned long)(now-car.telemetryAt),
+                (unsigned)(car.haveTelemetry && reportPaired && reportSession==car.session && reportWindow==car.window),
+                car.window);
         }
         /* Before ACCEPTED the receiver may still admit the request until READY expires. */
         responseLimit=EngineCommand() ? readyLifetimeMs-(now-car.readyAt)+CAR_ENGINE_RESULT_MS : 5000u;
@@ -341,9 +349,16 @@ bool RootCar_OnMessage(uint8_t source, uint8_t destination, uint8_t type, const 
         Log("[RX] SRC=0x%02X DST=0x%02X TYPE=0x%02X LEN=%u DATA=\"%s\"\r\n",
             source,destination,type,n,measurements);
     } else if (type==CAR_MSG_THRESHOLDS) {
-        if (n!=4u) return false;
+        Log("ROOT DIAG threshold_rx len=%u op=%s t_ms=%lu\r\n", n, OperationName(), (unsigned long)now);
+        if (n!=4u) {
+            Log("ROOT DIAG threshold_rejected reason=length\r\n");
+            return false;
+        }
         uint16_t runningMv=Car_Get16(p), stoppedMv=Car_Get16(p+2);
-        if (!Car_ThresholdsValid(runningMv,stoppedMv)) return false;
+        if (!Car_ThresholdsValid(runningMv,stoppedMv)) {
+            Log("ROOT DIAG threshold_rejected reason=range\r\n");
+            return false;
+        }
         bool requested=car.operation==ROOT_CAR_WAIT_RESULT && car.command.type==ROOT_CAR_THRESHOLDS_GET;
         bool saved=car.operation==ROOT_CAR_WAIT_ACCEPT && car.command.type==ROOT_CAR_THRESHOLDS_SET &&
             car.command.runningMv==runningMv && car.command.stoppedMv==stoppedMv;
@@ -351,6 +366,8 @@ bool RootCar_OnMessage(uint8_t source, uint8_t destination, uint8_t type, const 
             car.operation=ROOT_CAR_DONE;
             Log("CAR thresholds%s running_at=%umV stopped_below=%umV\r\n",
                 saved?" saved":"",runningMv,stoppedMv);
+        } else {
+            Log("ROOT DIAG threshold_ignored running_mv=%u stopped_mv=%u\r\n", runningMv, stoppedMv);
         }
     } else if (type==CAR_MSG_TIMEOUT) {
         if (n!=2u || Car_Get16(p)<30u || Car_Get16(p)>3600u) return false;
@@ -480,10 +497,23 @@ void RootCar_UsbReceiveISR(const uint8_t *data, uint32_t length)
     unsigned head=atomic_load_explicit(&usbHead,memory_order_relaxed);
     unsigned tail=atomic_load_explicit(&usbTail,memory_order_acquire);
     unsigned free=(tail+USB_RING_SIZE-head-1u)%USB_RING_SIZE;
-    if (length>free) { atomic_store_explicit(&usbOverflow,true,memory_order_release); return; }
+    if (length>free) {
+        atomic_fetch_add_explicit(&usbRxDrops,1u,memory_order_relaxed);
+        atomic_store_explicit(&usbOverflow,true,memory_order_release);
+        return;
+    }
+    unsigned used=USB_RING_SIZE-1u-free+(unsigned)length;
+    if (used>atomic_load_explicit(&usbRxPeak,memory_order_relaxed))
+        atomic_store_explicit(&usbRxPeak,used,memory_order_relaxed);
     for (uint32_t i=0;i<length;++i) { usbRing[head]=data[i]; head=(head+1u)%USB_RING_SIZE; }
     atomic_store_explicit(&usbHead,(unsigned short)head,memory_order_release);
 }
+void RootCar_GetUsbStats(unsigned *rxPeakBytes, unsigned *rxDroppedPackets)
+{
+    *rxPeakBytes=atomic_load_explicit(&usbRxPeak,memory_order_relaxed);
+    *rxDroppedPackets=atomic_load_explicit(&usbRxDrops,memory_order_relaxed);
+}
+
 void RootCar_UsbProcess(void)
 {
     for (unsigned budget=0u;budget<USB_RING_SIZE;++budget) {

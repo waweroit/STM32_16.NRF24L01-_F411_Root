@@ -45,4 +45,5 @@ const RootCarState *RootCar_GetState(void); /* communication task only */
 bool RootCar_ParseLine(const char *line, RootCarCommand *command);
 void RootCar_UsbReceiveISR(const uint8_t *data, uint32_t length);
 void RootCar_UsbProcess(void); /* defaultTask only */
+void RootCar_GetUsbStats(unsigned *rxPeakBytes, unsigned *rxDroppedPackets);
 #endif

@@ -51,6 +51,7 @@ typedef struct {
     uint8_t payloadSize;
     uint8_t addressWidth;
     bool dynamicPayloadEnabled;
+    uint32_t txAckCycles, txAckPollCycles, rxCeCycles;
 } NRF24_Handle_t;
 
 /** @brief Initialize radio defaults: channel 100, 250 kbps, 0 dBm, 5-byte addresses, CRC-16, Auto ACK and dynamic payload. */

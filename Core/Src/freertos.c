@@ -26,6 +26,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
+#include <stdatomic.h>
 #include <string.h>
 #include "spi.h"
 #include "UsbDebug.h"
@@ -69,6 +70,8 @@ static NrfLink_t nrfLink;
 static Communication_t communication;
 static bool radioReady;
 static osMessageQueueId_t carCommandQueue;
+static atomic_uint carCommandPeak, carCommandFull;
+static uint32_t carFrames, measurementFrames, measurementKinds;
 static bool CarSend(uint8_t type, const uint8_t *data, uint16_t length);
 static bool CarSubmit(const RootCarCommand *command);
 /* USER CODE END Variables */
@@ -102,6 +105,7 @@ const osThreadAttr_t ReadSensorsTask_attributes = {
 static void LogCommunicationError(CommunicationStatus_t status);
 static void LogRadioState(void);
 static NRF24_Status_t InitRadio(void);
+static void LogQueueStats(void);
 /* USER CODE END FunctionPrototypes */
 
 void StartDefaultTask(void *argument);
@@ -275,7 +279,10 @@ void StartCommunicationTask(void *argument)
               currentDevice->deviceId);
   LogRadioState();
   radioReady = true;
+  CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+  DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
   uint32_t radioRetryAt = HAL_GetTick();
+  uint32_t statsAt = radioRetryAt;
 
   for (;;)
   {
@@ -292,7 +299,16 @@ void StartCommunicationTask(void *argument)
       DebugPrintf("ROOT radio recovery: %s\r\n", NRF24_StatusToString(nrfStatus));
       if (radioReady) LogRadioState();
     }
+    uint32_t thresholdTxBefore = communication.thresholdTxCount;
     CommunicationStatus_t status = radioReady ? Communication_Process(&communication) : COMMUNICATION_IDLE;
+    if (status == COMMUNICATION_OK && thresholdTxBefore != communication.thresholdTxCount)
+    {
+      uint32_t cyclesPerUs = SystemCoreClock / 1000000u;
+      uint32_t restoreCycles = nrfLink.radio.rxCeCycles - nrfLink.radio.txAckCycles;
+      DebugPrintf("ROOT DIAG threshold_rx_restore observed_ack_to_ce_us=%lu ack_poll_interval_us=%lu\r\n",
+                  (unsigned long)(restoreCycles / cyclesPerUs),
+                  (unsigned long)(nrfLink.radio.txAckPollCycles / cyclesPerUs));
+    }
 
     if (status != COMMUNICATION_OK && status != COMMUNICATION_IDLE)
     {
@@ -304,9 +320,10 @@ void StartCommunicationTask(void *argument)
         radioReady = false;
         radioRetryAt = HAL_GetTick();
         /* Don't execute queued control later, after its caller has timed out. */
-        if (osMessageQueueGetCount(communication.txQueue) != 0u)
+        uint32_t pendingTx = osMessageQueueGetCount(communication.txQueue);
+        if (pendingTx != 0u && osMessageQueueReset(communication.txQueue) == osOK)
         {
-          osMessageQueueReset(communication.txQueue);
+          communication.txDiscarded += pendingTx;
           Debug("ROOT radio unavailable: discarded pending TX; control will not be retried\r\n");
         }
       }
@@ -316,6 +333,7 @@ void StartCommunicationTask(void *argument)
     {
       if (receivedMessage.sourceId == communicationDevices[2].deviceId)
       {
+        ++carFrames;
         if (!RootCar_OnMessage(receivedMessage.sourceId, receivedMessage.destinationId,
                               (uint8_t)receivedMessage.messageType,
                               receivedMessage.payload, receivedMessage.payloadLength, HAL_GetTick()))
@@ -323,13 +341,26 @@ void StartCommunicationTask(void *argument)
       }
       else
       {
+        if (receivedMessage.sourceId == measurementDevice->deviceId)
+        {
+          ++measurementFrames;
+          unsigned type = receivedMessage.messageType;
+          if (type >= MESSAGE_TYPE_TEMPERATURE && type <= MESSAGE_TYPE_LIGHT_MESURMENT)
+            measurementKinds |= 1u << (type - MESSAGE_TYPE_TEMPERATURE);
+        }
         DebugMessage("RX", receivedMessage.sourceId, receivedMessage.destinationId,
                      (uint8_t)receivedMessage.messageType, receivedMessage.payload,
                      receivedMessage.payloadLength);
       }
     }
 
-    RootCar_Process(HAL_GetTick());
+    uint32_t now = HAL_GetTick();
+    RootCar_Process(now);
+    if (now - statsAt >= 15000u)
+    {
+      statsAt = now;
+      LogQueueStats();
+    }
     osDelay(1u);
   }
   /* USER CODE END StartCommunicationTask */
@@ -446,13 +477,42 @@ static bool CarSend(uint8_t type, const uint8_t *data, uint16_t length)
 }
 static bool CarSubmit(const RootCarCommand *command)
 {
-  return carCommandQueue != NULL && osMessageQueuePut(carCommandQueue, command, 0u, 0u) == osOK;
+  if (carCommandQueue == NULL || osMessageQueuePut(carCommandQueue, command, 0u, 0u) != osOK)
+  {
+    atomic_fetch_add_explicit(&carCommandFull, 1u, memory_order_relaxed);
+    return false;
+  }
+  unsigned depth = osMessageQueueGetCount(carCommandQueue);
+  if (depth > atomic_load_explicit(&carCommandPeak, memory_order_relaxed))
+    atomic_store_explicit(&carCommandPeak, depth, memory_order_relaxed);
+  return true;
+}
+
+static void LogQueueStats(void)
+{
+  UsbDebugStats_t usb = UsbDebug_GetStats();
+  unsigned usbRxPeak, usbRxDropped;
+  RootCar_GetUsbStats(&usbRxPeak, &usbRxDropped);
+  DebugPrintf("ROOT STAT rx_car=%lu rx_measurement=%lu measurement_types=0x%lX radio_ready=%u\r\n",
+              (unsigned long)carFrames, (unsigned long)measurementFrames,
+              (unsigned long)measurementKinds, (unsigned)radioReady);
+  DebugPrintf("ROOT STAT queues cmd_peak=%u cmd_full=%u tx_peak=%lu tx_full=%lu tx_discarded=%lu rx_peak=%lu rx_full=%lu usb_peak=%lu usb_sent=%lu usb_drop=%lu\r\n",
+              atomic_load_explicit(&carCommandPeak, memory_order_relaxed),
+              atomic_load_explicit(&carCommandFull, memory_order_relaxed),
+              (unsigned long)communication.txPeak, (unsigned long)communication.txFull,
+              (unsigned long)communication.txDiscarded, (unsigned long)communication.rxPeak, (unsigned long)communication.rxFull,
+              (unsigned long)usb.peakDepth, (unsigned long)usb.sentCount,
+              (unsigned long)usb.droppedCount);
+  DebugPrintf("ROOT STAT usb_input peak_bytes=%u dropped_packets=%u diag_skipped=%lu\r\n",
+              usbRxPeak, usbRxDropped, (unsigned long)usb.diagnosticSkipped);
+  measurementKinds = 0u;
 }
 
 static void LogCommunicationError(CommunicationStatus_t status)
 {
     static bool logged;
-    static uint32_t lastAt;
+    static uint32_t lastAt, lastRadioSnapshotAt;
+    static bool haveRadioSnapshot;
     static CommunicationStatus_t lastStatus;
     uint32_t now = HAL_GetTick();
     if (logged && status == lastStatus && now - lastAt < 1000u) return;
@@ -462,25 +522,30 @@ static void LogCommunicationError(CommunicationStatus_t status)
         DebugPrintf("Communication link error: %s\r\n",
                     CommunicationLink_StatusToString(
                         Communication_GetLastLinkStatus(&communication)));
-        LogRadioState();
+        if (!haveRadioSnapshot || now - lastRadioSnapshotAt >= 10000u)
+        {
+            LogRadioState();
+            haveRadioSnapshot = true;
+            lastRadioSnapshotAt = now;
+        }
     }
     else if (status == COMMUNICATION_SECURE_ERROR)
     {
         SecureTransportStatus_t secureStatus =
             Communication_GetLastSecureStatus(&communication);
 
-        DebugPrintf("Secure communication error: %s",
-                    SecureTransport_StatusToString(secureStatus));
-
         if (secureStatus == SECURE_TRANSPORT_PROTOCOL_ERROR)
         {
-            DebugPrintf(" / %s",
+            DebugPrintf("Secure communication error: %s / %s\r\n",
+                        SecureTransport_StatusToString(secureStatus),
                         SecureProtocol_StatusToString(
-                            SecureCommunication_GetLastProtocolStatus(
-                                &secureCommunication)));
+                            SecureCommunication_GetLastProtocolStatus(&secureCommunication)));
         }
-
-        Debug("\r\n");
+        else
+        {
+            DebugPrintf("Secure communication error: %s\r\n",
+                        SecureTransport_StatusToString(secureStatus));
+        }
     }
     else
     {
